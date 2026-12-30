@@ -15,7 +15,7 @@ public partial class PanelDialog : Window
         Accept.Content = submit;
         MaxHeight = SystemParameters.WorkArea.Height * .94;
     }
-    internal void Rename(string name)
+    internal void EditName(string name)
     {
         Editor.Visibility = Visibility.Visible;
         Input.Text = name;

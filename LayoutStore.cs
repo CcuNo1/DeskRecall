@@ -3,12 +3,23 @@ using System.Text.Json;
 
 namespace DesktopLayoutAssistant;
 
-internal record Slot(string Name, List<DesktopIcon>? Items = null, DateTime? Saved = null);
+internal record Slot(string Name, List<DesktopIcon>? Items = null, DateTime? Saved = null)
+{
+    public bool IsPlaceholder { get; init; } = Name == "空白布局" && Items == null;
+}
 internal sealed class LayoutGroup
 {
     public List<Slot> Slots { get; set; } = [new("日常办公"), new("编程开发"), new("空白布局")];
     public List<Slot> History { get; set; } = [];
     public int Selected { get; set; }
+
+    public string NextName()
+    {
+        var names = Slots.Select(slot => slot.Name).ToHashSet();
+        int number = Slots.Count + 1;
+        while (names.Contains($"布局 {number}")) number++;
+        return $"布局 {number}";
+    }
 }
 
 internal sealed class LayoutStore(string directory)

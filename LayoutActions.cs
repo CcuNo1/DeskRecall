@@ -18,9 +18,9 @@ public partial class MainWindow
         Add(menu, "重命名", () =>
         {
             var dialog = new PanelDialog("重命名布局", "为这份桌面布局起一个容易辨认的名字。", "保存名称") { Owner = this };
-            dialog.Rename(owner.Slots[index].Name);
+            dialog.EditName(owner.Slots[index].Name);
             if (dialog.ShowDialog() == true && owner == group && !RefreshDisplay())
-                Change(g => g.Slots[index] = g.Slots[index] with { Name = dialog.Input.Text.Trim() });
+                Change(g => g.Slots[index] = g.Slots[index] with { Name = dialog.Input.Text.Trim(), IsPlaceholder = false });
         });
         Add(menu, "删除布局", () =>
         {
@@ -61,7 +61,7 @@ public partial class MainWindow
         Change(g =>
         {
             Keep(g, Current, "覆盖前");
-            g.Slots[g.Selected] = new(Current.Name == "空白布局" ? $"布局 {g.Selected + 1}" : Current.Name, items, DateTime.Now);
+            g.Slots[g.Selected] = new(Current.IsPlaceholder ? $"布局 {g.Selected + 1}" : Current.Name, items, DateTime.Now);
         });
         Status.Text = $"已保存 {items.Count} 个图标";
     });

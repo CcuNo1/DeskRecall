@@ -26,6 +26,39 @@ internal static class Checks
         Console.WriteLine("PASS " + name);
     }
     private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    private static void CheckNewSlot(MainWindow window, LayoutStore store, string key)
+    {
+        // Exercise the real modal dialog with the test-only store and MemoryDesktop.
+        new System.Windows.Interop.WindowInteropHelper(window).EnsureHandle();
+        void Prompt(string expected, string? replacement, bool cancel)
+        {
+            bool selected = false, validated = false;
+            window.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, new Action(() =>
+            {
+                var dialog = window.OwnedWindows.OfType<PanelDialog>().Single();
+                selected = dialog.Input.Text == expected && dialog.Input.SelectedText == expected;
+                if (cancel) Render((FrameworkElement)dialog.Content, 460, 260, "NewLayout");
+                dialog.Input.Text = "  ";
+                validated = !dialog.Accept.IsEnabled;
+                dialog.Input.Text = replacement ?? expected;
+                if (cancel) dialog.Close();
+                else Click(dialog.Accept);
+            }));
+            Click(window.AddButton);
+            Check(selected && validated, $"preselected {expected} and blank input blocked");
+        }
+        var before = window.Slots.SelectedIndex;
+        Prompt("布局 4", null, true);
+        Check(window.Slots.Items.Count == 3 && window.Slots.SelectedIndex == before, "cancel preserves slots and selection");
+        Prompt("布局 4", "  阅读模式  ", false);
+        Check(window.Slots.SelectedIndex == 3 && window.Selection.Text == "阅读模式" && !window.RestoreButton.IsEnabled,
+            "create named empty slot and select it");
+        Prompt("布局 5", null, false);
+        Check(new LayoutStore(store.DirectoryPath).Get(key).Slots.Last().Name == "布局 5", "default name persisted");
+        Prompt("布局 6", "空白布局", false);
+        Click(window.SaveButton);
+        Check(store.Get(key).Slots.Last().Name == "空白布局", "preserve explicit name on first save");
+    }
     private static void Render(FrameworkElement root, int w, int h, string name)
     {
         root.Measure(new Size(w, h));
@@ -145,7 +178,7 @@ internal static class Checks
                 preferences.Settings(store);
                 Render((FrameworkElement)preferences.Content, 630, 636, "Preferences");
                 var rename = new PanelDialog("重命名布局", "为这份桌面布局起一个容易辨认的名字。", "保存名称");
-                rename.Rename("日常办公");
+                rename.EditName("日常办公");
                 Render((FrameworkElement)rename.Content, 460, 260, "Rename");
                 rename.Input.Text = " ";
                 Check(!rename.Accept.IsEnabled, "empty input blocked");
@@ -211,6 +244,8 @@ internal static class Checks
             for (int i = 0; i < 11; i++) Click(window.RestoreButton);
             var reloaded = new LayoutStore(folderName).Get(profile.Key);
             Check(reloaded.Slots[0].Items?.Count == 23 && reloaded.History.Count == 10, "persistence and history cap");
+            Check(new LayoutGroup { Slots = [new("布局 2")] }.NextName() == "布局 3", "skip occupied default after deletion");
+            if (args.Contains("--dialogs")) CheckNewSlot(window, store, profile.Key);
             window.Close();
         }
         finally { Directory.Delete(folderName, true); }

@@ -258,9 +258,19 @@ public partial class MainWindow : Window
         store.Save(profile.Key, store.Get(profile.Key), !store.Ask);
         Refresh();
     });
-    private void AddSlot(object sender, RoutedEventArgs e) => Run(() => Change(g =>
+    private void AddSlot(object sender, RoutedEventArgs e) => Run(() =>
     {
-        g.Slots.Add(new($"布局 {g.Slots.Count + 1}"));
-        g.Selected = g.Slots.Count - 1;
-    }));
+        if (!Live || RefreshDisplay()) return;
+        var owner = group;
+        var dialog = new PanelDialog("新增布局", "输入布局名称，或按回车使用默认名称。", "创建布局") { Owner = this };
+        dialog.EditName(group.NextName());
+        if (dialog.ShowDialog() != true || owner != group || RefreshDisplay()) return;
+        var name = dialog.Input.Text.Trim();
+        Change(g =>
+        {
+            g.Slots.Add(new Slot(name) { IsPlaceholder = false });
+            g.Selected = g.Slots.Count - 1;
+        });
+        Status.Text = $"已创建「{name}」，点击「保存当前布局」记录图标位置。";
+    });
 }
