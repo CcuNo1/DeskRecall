@@ -37,7 +37,7 @@ internal static class DesktopGrid
         return result;
     }
 
-    private static int Offset(IEnumerable<int> values, int step) =>
+    internal static int Offset(IEnumerable<int> values, int step) =>
         values.GroupBy(n => ((n % step) + step) % step).OrderByDescending(g => g.Count()).ThenBy(g => g.Key).First().Key;
 
     public static int Moved(List<DesktopIcon> from, List<DesktopIcon> to)

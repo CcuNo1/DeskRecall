@@ -7,7 +7,7 @@ namespace DesktopLayoutAssistant;
 internal interface IDesktop
 {
     List<DesktopIcon> ReadItems();
-    RestoreResult Restore(List<DesktopIcon> saved);
+    void MoveItems(List<DesktopIcon> before, List<DesktopIcon> moves);
     (int Width, int Height) Spacing();
 }
 
@@ -16,8 +16,6 @@ internal sealed record DesktopIcon(string Name, int DuplicateIndex, int X, int Y
     [JsonIgnore]
     public string Identity => $"{Name}\0{DuplicateIndex}";
 }
-
-internal sealed record RestoreResult(int Restored, int Missing);
 
 internal sealed class IconLayoutService : IDesktop
 {
@@ -67,24 +65,21 @@ internal sealed class IconLayoutService : IDesktop
         finally { CloseHandle(process); }
     }
 
-    public RestoreResult Restore(List<DesktopIcon> saved)
+    public void MoveItems(List<DesktopIcon> before, List<DesktopIcon> moves)
     {
+        if (moves.Count == 0) return;
         var current = ReadItems();
-        var indexes = current.Select((item, index) => (item, index)).ToDictionary(pair => pair.item.Identity, StringComparer.OrdinalIgnoreCase);
-        foreach (var item in saved)
+        if (!current.SequenceEqual(before))
+            throw new InvalidOperationException("桌面在准备过程中发生变化，请重新操作。");
+        var indexes = current.Select((item, index) => (item, index))
+            .ToDictionary(pair => pair.item.Identity, pair => pair.index, StringComparer.OrdinalIgnoreCase);
+        foreach (var item in moves)
         {
-            if (indexes.TryGetValue(item.Identity, out var found) &&
-                (found.item.X != item.X || found.item.Y != item.Y))
-                SetPosition(found.index, item.X, item.Y);
+            int index = indexes[item.Identity];
+            if (current[index].X == item.X && current[index].Y == item.Y) continue;
+            SetPosition(index, item.X, item.Y);
+            current[index] = item;
         }
-        var after = ReadItems().ToDictionary(i => i.Identity, StringComparer.OrdinalIgnoreCase);
-        int matched = 0, missing = 0;
-        foreach (var item in saved)
-        {
-            if (!after.TryGetValue(item.Identity, out var now)) missing++;
-            else if (now.X == item.X && now.Y == item.Y) matched++;
-        }
-        return new(matched, missing);
     }
 
     public (int Width, int Height) Spacing()

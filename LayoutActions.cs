@@ -79,12 +79,34 @@ public partial class MainWindow
         if (slot.Saved == null && !Confirm("旧版存档未记录完整屏幕配置。确认原分辨率和缩放与当前一致，并恢复？")) return;
         if (group != owner || RefreshDisplay()) return;
         var items = slot.Items!;
-        if (items.Any(i => i.X < 0 || i.Y < 0 || i.X >= profile.Width || i.Y >= profile.Height))
-            throw new InvalidOperationException("存档坐标超出当前桌面范围，已取消恢复。");
         var before = Snapshot();
+        var spacing = desktop.Spacing();
+        var plan = RestorePlan.Build(profile, items, before, spacing);
         Change(g => Keep(g, new("", before), reason));
-        var result = desktop.Restore(items);
-        Status.Text = $"回读核对：{result.Restored} 个到位，{result.Missing} 个缺失，{items.Count - result.Restored - result.Missing} 个未到位";
+        desktop.MoveItems(before, plan.Moves);
+        var after = Snapshot();
+        var targets = plan.Originals.Concat(plan.Extras).ToList();
+        if (DesktopGrid.Moved(targets, after) > 0 &&
+            after.Select(i => i.Identity).ToHashSet(StringComparer.OrdinalIgnoreCase)
+                .SetEquals(before.Select(i => i.Identity)))
+        {
+            // Explorer may have pushed a neighbour away while snapping to the grid.
+            // Retry once with fresh coordinates and the same fixed destinations.
+            var retry = RestorePlan.Build(profile, targets, after, spacing);
+            desktop.MoveItems(after, retry.Moves);
+            after = Snapshot();
+        }
+        var actual = after.ToDictionary(i => i.Identity, StringComparer.OrdinalIgnoreCase);
+        bool InPlace(DesktopIcon i) => actual.TryGetValue(i.Identity, out var now) && now.X == i.X && now.Y == i.Y;
+        int aligned = plan.Originals.Count(InPlace);
+        int extrasMoved = DesktopGrid.Moved(plan.Extras, before);
+        int failed = targets.Count - targets.Count(InPlace);
+        Status.Text = $"原图标归位 {aligned}/{plan.Originals.Count}，缺失 {plan.Missing}，新增图标移位 {extrasMoved}";
+        if (failed > 0)
+        {
+            Status.Text = $"仍有 {failed} 个图标未到位。可按 Ctrl + Z 撤回";
+            Notice("部分图标未到位", $"原图标归位 {aligned}/{plan.Originals.Count}。请检查桌面「查看」中的自动排列和网格对齐设置。");
+        }
     }
 
     private void Undo(object sender, RoutedEventArgs e) => Run(() =>
@@ -134,7 +156,7 @@ public partial class MainWindow
     internal void ApplyArrangement(List<DesktopIcon> before, List<DesktopIcon> plan)
     {
         Change(g => Keep(g, new("", before), "整理前"));
-        desktop.Restore(plan);
+        desktop.MoveItems(before, plan);
         var after = desktop.ReadItems();
         var moved = DesktopGrid.Moved(before, after);
         var unmatched = DesktopGrid.Moved(plan, after);

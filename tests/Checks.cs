@@ -7,13 +7,23 @@ using DesktopLayoutAssistant;
 
 internal sealed class MemoryDesktop : IDesktop
 {
+    public bool PushNeighbourOnce;
     public List<DesktopIcon> Items = Enumerable.Range(0, 23)
         .Select(i => new DesktopIcon($"Demo {i}", 0, i < 18 ? 60 + 132 * (i / 9) : 2420, 55 + 144 * (i % 9))).ToList();
     public List<DesktopIcon> ReadItems() => [.. Items];
-    public RestoreResult Restore(List<DesktopIcon> saved)
+    public void MoveItems(List<DesktopIcon> before, List<DesktopIcon> moves)
     {
-        Items = [.. saved];
-        return new(saved.Count, 0);
+        if (!Items.SequenceEqual(before)) throw new InvalidOperationException();
+        foreach (var move in moves)
+        {
+            int index = Items.FindIndex(i => i.Identity.Equals(move.Identity, StringComparison.OrdinalIgnoreCase));
+            Items[index] = move;
+        }
+        if (PushNeighbourOnce && moves.Count > 0)
+        {
+            PushNeighbourOnce = false;
+            Items[1] = Items[1] with { X = Items[1].X + 5 * Spacing().Width };
+        }
     }
     public (int Width, int Height) Spacing() => (132, 144);
 }
@@ -26,6 +36,45 @@ internal static class Checks
         Console.WriteLine("PASS " + name);
     }
     private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    private static void CheckConflicts()
+    {
+        var profile = new DisplayProfile("单屏", [new("one", 0, 0, 600, 400, true, 96)], "one");
+        profile.WorkAreas["one"] = new(0, 0, 600, 300);
+        DesktopIcon Icon(string name, int x, int y) => new(name, 0, x * 100 + 10, y * 100 + 5);
+        List<DesktopIcon> saved = [Icon("A", 0, 0), Icon("B", 1, 0), Icon("deleted", 2, 0)];
+        List<DesktopIcon> current = [Icon("A", 0, 1), Icon("B", 1, 1), Icon("extra", 0, 0),
+            Icon("extra2", 1, 0), Icon("unaffected", 2, 1)];
+        var plan = RestorePlan.Build(profile, saved, current, (100, 100));
+        Check(plan.Missing == 1 && plan.Originals.SequenceEqual(saved.Take(2)), "reserve original positions");
+        Check(plan.Extras.Contains(Icon("extra", 0, 1)) && plan.Extras.Contains(Icon("extra2", 1, 1)) &&
+              plan.Extras.Contains(Icon("unaffected", 2, 1)), "nearest spaces, stable unaffected extra, deleted gap");
+        var simulated = new MemoryDesktop { Items = [.. current] };
+        foreach (var move in plan.Moves)
+        {
+            if (simulated.Items.Any(i => i.X == move.X && i.Y == move.Y)) throw new Exception("occupied target");
+            simulated.MoveItems(simulated.ReadItems(), [move]);
+        }
+        Check(simulated.Items.Count == current.Count && plan.Moves.Count == 6 &&
+              RestorePlan.Build(profile, saved, simulated.Items, (100, 100)).Moves.Count == 0,
+              "two cycles resolved without writing an occupied position, repeat is stable");
+        var deleted = RestorePlan.Build(profile, saved, [saved[0], saved[1], Icon("new", 2, 0)], (100, 100));
+        Check(deleted.Extras.Single() == Icon("new", 2, 1), "vacate missing icon's reserved space");
+        var near = RestorePlan.Build(profile, [saved[0]], [Icon("A", 4, 2), new("new", 0, 12, 7)], (100, 100));
+        Check(near.Extras.Single().X > 50 || near.Extras.Single().Y > 50, "near-grid collision");
+        var offsetSwap = RestorePlan.Build(profile, [saved[0]], [Icon("A", 0, 1), new("new", 0, 12, 7)], (100, 100));
+        Check(offsetSwap.Moves.Count == 3 && offsetSwap.Moves[0].Name == "new" &&
+              offsetSwap.Moves[1] == saved[0], "clear off-grid blocker before swapping");
+        var dual = new DisplayProfile("双屏扩展",
+            [new("left", -300, 0, 300, 300, false, 96), new("right", 0, 0, 300, 300, true, 96)], "both");
+        dual.WorkAreas["left"] = new(-300, 0, 0, 200);
+        var two = RestorePlan.Build(dual, [Icon("A", 2, 1), Icon("B", 2, 0), Icon("C", 1, 1)],
+            [Icon("A", 4, 1), Icon("B", 2, 0), Icon("C", 1, 1), Icon("extra", 2, 1)], (100, 100));
+        Check(two.Extras.Single() == Icon("extra", 1, 0), "prefer original monitor and exclude taskbar");
+        var full = RestorePlan.Build(dual, [Icon("A", 2, 0)],
+            [Icon("A", 3, 0), Icon("extra", 2, 0), Icon("1", 0, 0), Icon("2", 0, 1),
+             Icon("3", 1, 0), Icon("4", 1, 1), Icon("5", 2, 1)], (100, 100));
+        Check(full.Extras.Contains(Icon("extra", 3, 0)), "overflow to second monitor when first is full");
+    }
     private static void CheckNewSlot(MainWindow window, LayoutStore store, string key)
     {
         // Exercise the real modal dialog with the test-only store and MemoryDesktop.
@@ -106,6 +155,18 @@ internal static class Checks
         for (int i = 0; i < saved.Slots.Count; i++) Compare($"Slot {i + 1}", saved.Slots[i]);
         foreach (var entry in saved.History) Compare($"{entry.Saved:HH:mm:ss} {entry.Name}", entry);
         var spacing = service.Spacing();
+        foreach (var slot in saved.Slots.Where(s => s.Items != null && s.Saved != null))
+        {
+            foreach (var entry in saved.History.Where(h => h.Name == "恢复前" && h.Items != null))
+            {
+                var replay = new MemoryDesktop { Items = entry.Items!.ToList() };
+                var restore = RestorePlan.Build(profile, slot.Items!, replay.Items, spacing);
+                replay.MoveItems(replay.ReadItems(), restore.Moves);
+                Check(restore.Originals.All(i => replay.Items.Contains(i))
+                    && restore.Extras.All(i => replay.Items.Contains(i)),
+                    $"history simulation {entry.Saved:HH:mm:ss}: originals={restore.Originals.Count}, extras={restore.Extras.Count}, relocated={DesktopGrid.Moved(restore.Extras, entry.Items!)}");
+            }
+        }
         var plan = DesktopGrid.Plan(profile, icons, spacing, false);
         Console.WriteLine($"Read-only preview. Grid {spacing.Width} x {spacing.Height}, moves {DesktopGrid.Moved(icons, plan)}");
         Check(plan.Count == icons.Count && plan.DistinctBy(i => (i.X, i.Y)).Count() == icons.Count, "live arrangement plan without moving icons");
@@ -124,6 +185,7 @@ internal static class Checks
     [STAThread]
     private static void Main(string[] args)
     {
+        CheckConflicts();
         if (args.Contains("--snapshot")) CheckLiveSnapshot();
         if (args.Contains("--display"))
         {
@@ -165,6 +227,19 @@ internal static class Checks
             Check(window.Slots.Items.Count == 3 && !window.RestoreButton.IsEnabled, "three empty slots");
             Click(window.SaveButton);
             Check(window.Map.Children.Count == 23 && window.RestoreButton.IsEnabled, "save and preview");
+            var initial = desktop.ReadItems();
+            desktop.Items[0] = initial[0] with { X = 852 };
+            desktop.Items.Add(initial[0] with { Name = "New" });
+            desktop.Items.Add(new("Still", 0, 1116, 55));
+            var withExtras = desktop.ReadItems();
+            desktop.PushNeighbourOnce = true;
+            Click(window.RestoreButton);
+            Check(!desktop.PushNeighbourOnce && initial.All(i => desktop.Items.Contains(i)) && desktop.Items.Count == 25 &&
+                  desktop.Items.Contains(withExtras[^1]) && desktop.Items.DistinctBy(i => (i.X, i.Y)).Count() == 25,
+                  "restore corrects a pushed neighbour, prioritizes saved icons and keeps additions");
+            Click(window.UndoButton);
+            Check(desktop.Items.SequenceEqual(withExtras), "undo restores extra icons too");
+            desktop.Items = initial;
             if (args.Contains("--render"))
             {
                 foreach (var (w, h) in new[] { (720, 492), (1440, 900), (1600, 900) })
@@ -235,7 +310,7 @@ internal static class Checks
             var plan = DesktopGrid.Plan(profile, before, desktop.Spacing(), false);
             Check(DesktopGrid.Moved(before, plan) > 0 && DesktopGrid.Moved(plan, DesktopGrid.Plan(profile, plan, desktop.Spacing(), false)) == 0, "compact arrangement is idempotent");
             window.ApplyArrangement(before, plan);
-            Check(desktop.Items.SequenceEqual(plan), "arrangement applied to simulation");
+            Check(DesktopGrid.Moved(desktop.Items, plan) == 0, "arrangement applied to simulation");
             Click(window.UndoButton);
             Check(desktop.Items.SequenceEqual(before), "undo simulated arrangement");
             store.Preferences(true, true, false);
