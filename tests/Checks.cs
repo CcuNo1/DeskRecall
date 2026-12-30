@@ -38,7 +38,7 @@ internal static class Checks
         Check(icons.Select(i => i.Identity).Distinct(StringComparer.OrdinalIgnoreCase).Count() == icons.Count,
             "unique icon identities");
         var outside = icons.Count(i => i.X < 0 || i.Y < 0 || i.X >= profile.Width || i.Y >= profile.Height);
-        Console.WriteLine($"Outside bounds: {outside}, duplicate positions: {icons.Count - icons.Select(i => (i.X,i.Y)).Distinct().Count()}");
+        Console.WriteLine($"Outside bounds: {outside}, duplicate positions: {icons.Count - icons.Select(i => (i.X, i.Y)).Distinct().Count()}");
         Check(outside == 0, "coordinates meet restore preconditions");
         Check(profile.Key == DisplayProfile.Current().Key && icons.SequenceEqual(service.ReadItems()),
             "stable profile and positions across two reads");
@@ -78,12 +78,15 @@ internal static class Checks
         if (args.Contains("--display"))
         {
             var actual = DisplayProfile.Current();
-            if (actual.Screens.Length == 1 && actual.Targets.Contains("/-1/"))
-                Console.WriteLine("WARN Unknown display connector (-1). Verify the laptop/external label manually.");
-            Console.WriteLine($"{actual.Mode} {actual.Width}x{actual.Height} {actual.Ratio} {actual.Primary.Dpi} dpi");
+
+            foreach (var display in ScreenInfo.Read(actual))
+                Console.WriteLine(display.Summary);
             Check(actual.Width > 0 && actual.Height > 0, "Windows display detection");
             var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DesktopLayoutAssistant");
-            Console.WriteLine("Legacy layouts readable: " + new LayoutStore(folder).Legacy(actual).Count());
+            var local = new LayoutStore(folder);
+            Console.WriteLine("Legacy layouts readable: " + local.Legacy(actual).Count());
+            Console.WriteLine("WPF profiles readable: " + local.Profiles.Count());
+            Check(local.Profiles.All(p => local.Get(p.Key).Slots.Count > 0), "read WPF profile metadata");
         }
         var app = new Application();
         var folderName = Directory.CreateTempSubdirectory("DeskRecallTest").FullName;
@@ -91,9 +94,24 @@ internal static class Checks
         {
             var store = new LayoutStore(folderName);
             var desktop = new MemoryDesktop();
-            var external = new DisplayProfile("外接显示器", [new("demo", 0, 0, 2560, 1440, true, 144)], "one");
+            var external = new DisplayProfile("外接显示器", [new(@"\\.\DISPLAY2", 0, 0, 2560, 1440, true, 144)], "one");
+            // Both were previously classified as external on a driver reporting -1.
+            var first = new DisplayProfile("外接显示器", [new(@"\\.\DISPLAY1", 0, 0, 2560, 1600, true, 144)], "0/-1/0/1");
             var profile = external;
-            var window = new MainWindow(store, desktop, () => profile, false);
+            List<ScreenInfo> Panels(DisplayProfile p) =>
+            [
+                new(first.Primary.DeviceName,"Panel A",2560,1600,120,p==first,p==first?"当前输出":"未输出 · 面板首选模式"),
+                new(external.Primary.DeviceName,"Panel B",2560,1440,319.98,p==external,"当前输出")
+            ];
+            var window = new MainWindow(store, desktop, () => profile, false, Panels);
+            Button Tab(int index) => (Button)((Border)window.Modes.Children[index]).Child;
+            string Card(int index) => string.Join(" ", ((StackPanel)((ToolTip)Tab(index).ToolTip).Content)
+                .Children.OfType<TextBlock>().Select(t => t.Text));
+            Check(window.Modes.Children.Count == 4 && window.OutputName.Text.Contains("屏幕 2"), "active screen by DISPLAY number");
+            var tip = Card(0);
+            Check(new[] { "DISPLAY1", "Panel A", "2560 × 1600", "16:10", "120 Hz", "未输出" }.All(tip.Contains)
+                && Card(1).Contains("DISPLAY2") && Card(1).Contains("16:9")
+                && Card(2).Contains("Panel A") && Card(3).Contains("Panel B"), "screen and dual-mode info cards");
             Check(window.Slots.Items.Count == 3 && !window.RestoreButton.IsEnabled, "three empty slots");
             Click(window.SaveButton);
             Check(window.Map.Children.Count == 23 && window.RestoreButton.IsEnabled, "save and preview");
@@ -113,6 +131,17 @@ internal static class Checks
                 using var file = File.Create("artifacts/WPF.png");
                 encoder.Save(file);
             }
+            foreach (int tab in new[] { 0, 2, 3 })
+            {
+                Click(Tab(tab));
+                Check(!window.SaveButton.IsEnabled && !window.RestoreButton.IsEnabled &&
+                    !window.ArrangeButton.IsEnabled && !window.AddButton.IsEnabled &&
+                    window.ModeLabel.Text.Contains(new[] { "屏幕 1", "", "双屏复制", "双屏扩展" }[tab]),
+                    $"preview tab {tab}, no desktop mutations");
+            }
+            Click(Tab(1));
+            window.RefreshDisplay(true);
+            Check(window.RestoreButton.IsEnabled && window.Map.Children.Count == 23, "return to active tab");
             desktop.Items[0] = desktop.Items[0] with { X = 320 };
             Click(window.RestoreButton);
             Check(desktop.Items[0].X == 60 && window.UndoButton.IsEnabled, "restore and capture undo");
@@ -123,14 +152,31 @@ internal static class Checks
             window.Slots.SelectedIndex = 0;
             profile = external with { Mode = "双屏复制", Targets = "two" };
             Check(window.RefreshDisplay() && !window.RestoreButton.IsEnabled, "clone isolation");
-            profile = new("笔记本", [new("internal", 0, 0, 2560, 1600, true, 144)], "internal");
-            Check(window.RefreshDisplay() && profile.Ratio == "16:10", "laptop ratio");
+            Click(window.SaveButton);
+            Click(Tab(0));
+            Check(!window.SaveButton.IsEnabled && window.OutputName.Text.Contains("双屏复制"), "single tab during clone");
+            profile = first;
+            Check(window.RefreshDisplay() && profile.Ratio == "16:10" && window.OutputName.Text.Contains("屏幕 1"),
+                "unknown connector now shows screen 1");
+            Click(Tab(1));
+            Check(window.Map.Children.Count == 23 && !window.RestoreButton.IsEnabled && !window.UndoButton.IsEnabled,
+                "preview inactive saved layout");
+            window.Slots.SelectedIndex = 1;
+            Check(store.Get(external.Key).Selected == 0 && !window.SaveButton.IsEnabled, "preview selection stays local");
+            Click(Tab(0));
+            Check(window.SaveButton.IsEnabled && !window.RestoreButton.IsEnabled, "active first screen empty");
             profile = external with { Screens = [external.Primary with { Dpi = 96 }] };
             Check(window.RefreshDisplay() && !window.RestoreButton.IsEnabled, "DPI isolation");
             profile = new("双屏扩展", [new("left", -1920, 0, 1920, 1080, false, 96), external.Primary], "both");
             Check(window.RefreshDisplay() && profile.Width == 4480 && !window.UndoButton.IsEnabled, "extended desktop");
+            Click(window.SaveButton);
+            Click(Tab(2));
+            Check(!window.SaveButton.IsEnabled && window.Map.Children.Count == 23, "clone preview during extend");
             profile = external;
             Check(window.RefreshDisplay() && window.RestoreButton.IsEnabled && desktop.Items[0].X == 320, "no automatic movement");
+            Click(Tab(3));
+            Check(window.Map.Children.Count == 25 && !window.RestoreButton.IsEnabled, "extended preview includes both monitors");
+            Click(Tab(1));
             for (int i = 0; i < 11; i++) Click(window.RestoreButton);
             var reloaded = new LayoutStore(folderName).Get(profile.Key);
             Check(reloaded.Slots[0].Items?.Count == 23 && reloaded.History.Count == 10, "persistence and history cap");

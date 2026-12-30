@@ -99,11 +99,11 @@
    </Grid>
    <Border Canvas.Top="68" Width="1440" Height="88" Background="#151619" BorderBrush="#303238" BorderThickness="0,1"/>
    <StackPanel x:Name="Modes" Canvas.Left="32" Canvas.Top="69" Orientation="Horizontal"/>
-   <TextBlock Text="当前输出" Canvas.Left="1055" Canvas.Top="101" FontSize="16" Foreground="{StaticResource Muted}"/>
+   <TextBlock x:Name="OutputName" Canvas.Right="325" Canvas.Top="101" FontSize="16" Foreground="{StaticResource Muted}"/>
    <TextBlock x:Name="Resolution" Canvas.Right="44" Canvas.Top="99" FontSize="23" FontFamily="Bahnschrift" FontWeight="Bold"/>
    <Path Data="M50 190L44 209H49L55 190Z M58 190L52 209H57L63 190Z M66 190L60 209H65L71 190Z" Fill="#FF3021"/>
    <TextBlock Canvas.Left="82" Canvas.Top="181" FontSize="24" FontWeight="Bold" Text="我的布局"/>
-   <Button Canvas.Right="1020" Canvas.Top="179" Foreground="{StaticResource Muted}" FontSize="17" Click="AddSlot" Content="＋  新增布局"/>
+   <Button x:Name="AddButton" Canvas.Right="1020" Canvas.Top="179" Foreground="{StaticResource Muted}" FontSize="17" Click="AddSlot" Content="＋  新增布局"/>
    <ListBox x:Name="Slots" Canvas.Left="44" Canvas.Top="235" Width="387" Height="445" BorderThickness="0" Background="Transparent"
             ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto" SelectionChanged="SelectSlot">
     <ListBox.ItemTemplate>
@@ -118,7 +118,7 @@
        <Path Data="M107 36L97 91" Stroke="#6B4848"/>
        <TextBlock Canvas.Left="123" Canvas.Top="31" Width="174" FontSize="22" FontWeight="Bold" Foreground="White" Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
        <TextBlock Canvas.Left="123" Canvas.Top="69" Foreground="#C6C7CB" FontSize="16" Text="{Binding Info}"/>
-       <Button Tag="{Binding Index}" Canvas.Left="297" Canvas.Top="40" Width="56" Height="46" Content="•••" ToolTip="重命名或删除" Click="SlotMenu"/>
+       <Button IsEnabled="{Binding Editable}" Tag="{Binding Index}" Canvas.Left="297" Canvas.Top="40" Width="56" Height="46" Content="•••" ToolTip="重命名或删除" Click="SlotMenu"/>
       </Canvas>
      </DataTemplate>
     </ListBox.ItemTemplate>
@@ -162,7 +162,7 @@
     </DrawingBrush></Border.Background>
    </Border>
    <Button x:Name="UndoButton" Canvas.Left="32" Canvas.Top="903" Click="Undo" ToolTip="Ctrl + Z" Content="↶   撤回上一步"/>
-   <Button Canvas.Left="234" Canvas.Top="903" Click="Arrange" Content="自动整理  ⌄"/>
+   <Button x:Name="ArrangeButton" Canvas.Left="234" Canvas.Top="903" Click="Arrange" Content="自动整理  ⌄"/>
    <TextBlock x:Name="Status" Width="730" TextTrimming="CharacterEllipsis" Canvas.Left="421" Canvas.Top="913" Foreground="#D0D1D5" FontSize="16"/>
    <Path Data="M1190 933l9-18h6l-9 18Z M1202 933l9-18h6l-9 18Z M1214 933l9-18h6l-9 18Z" Fill="#FF3627"/>
    <TextBlock Canvas.Left="1249" Canvas.Top="911" FontStyle="Italic" FontFamily="Bahnschrift" FontWeight="Bold" FontSize="21" Text="ROSSO  /  01"/>

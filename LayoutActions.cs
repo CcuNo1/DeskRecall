@@ -10,6 +10,7 @@ public partial class MainWindow
 {
     private void SlotMenu(object sender, RoutedEventArgs e)
     {
+        if (!Live) return;
         var button = (Button)sender;
         int index = (int)button.Tag;
         var owner = group;
@@ -50,7 +51,7 @@ public partial class MainWindow
 
     private void SaveLayout(object sender, RoutedEventArgs e) => Run(() =>
     {
-        if (RefreshDisplay()) return;
+        if (!Live || RefreshDisplay()) return;
         var owner = group;
         if (Current.Items != null && !Confirm($"覆盖「{Current.Name}」？原布局会保留在历史记录中。")) return;
         if (owner != group || RefreshDisplay()) return;
@@ -65,12 +66,13 @@ public partial class MainWindow
 
     private void RestoreLayout(object sender, RoutedEventArgs e) => Run(() =>
     {
-        if (RefreshDisplay() || Current.Items == null) return;
+        if (!Live || RefreshDisplay() || Current.Items == null) return;
         Apply(Current, "恢复前");
     });
 
     private void Apply(Slot slot, string reason)
     {
+        if (!Live) return;
         var owner = group;
         if (slot.Saved == null && !Confirm("旧版存档未记录完整屏幕配置。确认原分辨率和缩放与当前一致，并恢复？")) return;
         if (group != owner || RefreshDisplay()) return;
@@ -85,7 +87,7 @@ public partial class MainWindow
 
     private void Undo(object sender, RoutedEventArgs e) => Run(() =>
     {
-        if (RefreshDisplay()) return;
+        if (!Live || RefreshDisplay()) return;
         var entry = group.History.FirstOrDefault(IsDesktopAction);
         if (entry != null) Apply(entry, "撤回前");
     });
@@ -111,7 +113,7 @@ public partial class MainWindow
     private void ArrangeDesktop()
     {
         var owner = group;
-        if (!Confirm("即将重新排列桌面图标。继续吗？") || owner != group || RefreshDisplay()) return;
+        if (!Live || !Confirm("即将重新排列桌面图标。继续吗？") || owner != group || RefreshDisplay()) return;
         var before = Snapshot();
         Change(g => Keep(g, new("", before), "整理前"));
         desktop.Arrange();
@@ -140,8 +142,8 @@ public partial class MainWindow
     {
         var menu = new ContextMenu();
         Add(menu, "打开布局助手", ShowWindow);
-        Add(menu, "恢复当前布局", () => { if (RefreshDisplay()) return; ShowWindow(); RestoreLayout(this, new()); }, Current.Items != null);
-        Add(menu, "自动整理…", () => { ShowWindow(); ArrangeDesktop(); });
+        Add(menu, "恢复当前布局", () => { if (!Live || RefreshDisplay()) return; ShowWindow(); RestoreLayout(this, new()); }, Live && Current.Items != null);
+        Add(menu, "自动整理…", () => { ShowWindow(); ArrangeDesktop(); }, Live);
         Add(menu, "撤回上一步", () => { ShowWindow(); Undo(this, new()); }, UndoButton.IsEnabled);
         Add(menu, "切屏时询问恢复" + (store.Ask ? " ✓" : ""), () => ToggleAsk(this, new()));
         Add(menu, "打开布局数据文件夹", OpenFolder);
@@ -165,7 +167,7 @@ public partial class MainWindow
                 });
             if (entries.Items.Count == 0) Add(entries, "未找到旧版存档", () => { }, false);
             Popup(entries, (Button)sender);
-        });
+        }, Live);
         Popup(menu, (Button)sender);
     });
 }

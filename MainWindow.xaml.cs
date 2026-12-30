@@ -19,12 +19,17 @@ public partial class MainWindow : Window
     private bool refreshing;
     private Slot Current => group.Slots[group.Selected];
 
-    internal MainWindow(LayoutStore store, IDesktop desktop, Func<DisplayProfile> detect, bool useTray = true)
+    internal MainWindow(LayoutStore store, IDesktop desktop, Func<DisplayProfile> detect, bool useTray = true,
+        Func<DisplayProfile, List<ScreenInfo>>? screens = null)
     {
         this.store = store;
         this.desktop = desktop;
         this.detect = detect;
+        readScreens = screens ?? ScreenInfo.Read;
         profile = detect();
+        LoadPanels();
+        viewed = profile;
+        selectedTab = OutputTab;
         group = store.Get(profile.Key);
         InitializeComponent();
         Width = Math.Min(Width, SystemParameters.WorkArea.Width * .95);
@@ -37,7 +42,7 @@ public partial class MainWindow : Window
             tray.DisplayChanged += () => { timer.Stop(); timer.Start(); };
         };
         Closed += (_, _) => { timer.Stop(); tray?.Dispose(); };
-        timer.Tick += (_, _) => { timer.Stop(); Run(() => RefreshDisplay()); };
+        timer.Tick += (_, _) => { timer.Stop(); Run(() => RefreshDisplay(true)); };
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control && UndoButton.IsEnabled)
@@ -75,17 +80,35 @@ public partial class MainWindow : Window
         Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
-        Run(() => RefreshDisplay());
+        Run(() => RefreshDisplay(true));
     }
 
-    internal bool RefreshDisplay()
+    internal bool RefreshDisplay(bool refreshPanels = false)
     {
         var next = detect();
-        if (next.Key == profile.Key) return false;
+        if (next.Key == profile.Key)
+        {
+            if (refreshPanels)
+            {
+                bool wasLive = Live;
+                profile = next;
+                LoadPanels();
+                if (wasLive)
+                {
+                    viewed = profile;
+                    selectedTab = OutputTab;
+                }
+                Refresh();
+            }
+            return false;
+        }
         profile = next;
+        LoadPanels();
+        viewed = profile;
+        selectedTab = OutputTab;
         group = store.Get(profile.Key);
         Refresh();
-        Status.Text = $"已切换至{profile.Mode}";
+        Status.Text = $"已切换至{Labels[OutputTab]}";
         if (store.Ask && group.Slots.Any(s => s.Items != null))
         {
             Status.Text += "，是否恢复布局？";
@@ -97,60 +120,23 @@ public partial class MainWindow : Window
     private void Refresh()
     {
         refreshing = true;
-        Modes.Children.Clear();
-        string[] modes = ["笔记本", "外接显示器", "双屏复制", "双屏扩展"];
-        string[] glyphs = ["\uE770", "\uE7F4", "\uE8C8", "\uE7F8"];
-        for (int i = 0; i < modes.Length; i++)
-        {
-            bool on = modes[i] == profile.Mode;
-            var tab = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                VerticalAlignment = VerticalAlignment.Center,
-                HorizontalAlignment = HorizontalAlignment.Center
-            };
-            tab.Children.Add(new TextBlock
-            {
-                Text = glyphs[i],
-                FontFamily = new FontFamily("Segoe MDL2 Assets"),
-                FontSize = 25,
-                Foreground = on ? Brushes.OrangeRed : Brushes.Silver,
-                Margin = new Thickness(0, 1, 14, 0)
-            });
-            tab.Children.Add(new TextBlock
-            {
-                Text = modes[i],
-                Foreground = on ? Brushes.White : Brushes.Silver,
-                FontSize = 19,
-                FontWeight = on ? FontWeights.Bold : FontWeights.Normal
-            });
-            Modes.Children.Add(new Border
-            {
-                Child = tab,
-                Width = 189,
-                Height = 87,
-                BorderThickness = new Thickness(0, 0, 0, 3),
-                BorderBrush = on ? Brushes.OrangeRed : Brushes.Transparent,
-                Background = on ? new LinearGradientBrush(Colors.Transparent, Color.FromArgb(45, 255, 30, 10), 90) : Brushes.Transparent,
-                ToolTip = "自动识别当前显示模式。按 Win + P 切换。"
-            });
-        }
-        Resolution.Text = $"{profile.Primary.Width} × {profile.Primary.Height}   /   {profile.Ratio}";
         Slots.ItemsSource = group.Slots.Select((s, i) => new
         {
             Index = i,
             Number = (i + 1).ToString("00"),
             s.Name,
-            Info = s.Items == null ? "保存当前桌面" : $"{s.Items.Count} 个图标"
+            Editable = Live,
+            Info = s.Items == null ? (Live ? "保存当前桌面" : "尚未保存") : $"{s.Items.Count} 个图标"
         }).ToList();
         Slots.SelectedIndex = group.Selected;
         Slots.ScrollIntoView(Slots.SelectedItem);
         Switch.Background = store.Ask ? (Brush)FindResource("Paint") : Brushes.DimGray;
         Knob.HorizontalAlignment = store.Ask ? HorizontalAlignment.Right : HorizontalAlignment.Left;
-        UndoButton.IsEnabled = group.History.Any(IsDesktopAction);
-        HistoryButton.IsEnabled = group.History.Count > 0;
+        UndoButton.IsEnabled = Live && group.History.Any(IsDesktopAction);
+        HistoryButton.IsEnabled = Live && group.History.Count > 0;
         refreshing = false;
         Preview();
+        RenderTabs();
     }
 
     private void Preview()
@@ -159,13 +145,18 @@ public partial class MainWindow : Window
         Details.Text = Current.Saved is DateTime time ? $"保存于  {time:yyyy-MM-dd  HH:mm}" :
             Current.Items == null ? "尚未保存" : "导入自旧版，恢复前请核对屏幕配置";
         Empty.Visibility = Current.Items == null ? Visibility.Visible : Visibility.Collapsed;
-        EmptyText.Text = "空白布局  ·  点击「保存当前布局」创建存档";
-        RestoreButton.IsEnabled = Current.Items != null;
+        EmptyText.Text = Live ? "空白布局  ·  点击「保存当前布局」创建存档" :
+            $"{Labels[selectedTab]}  ·  请先切换显示模式再保存";
+        if (!Live && Current.Items == null && selectedTab < 2 && panels[selectedTab] is { } info)
+            Details.Text = $"{info.Model}  ·  {info.Resolution}  ·  {info.Source}";
+        RestoreButton.IsEnabled = Live && Current.Items != null;
         Map.Children.Clear();
-        double scale = Math.Min(Map.Width / profile.Width, Map.Height / profile.Height);
-        double x = (Map.Width - profile.Width * scale) / 2, y = (Map.Height - profile.Height * scale) / 2;
-        if (profile.Screens.Length > 1)
-            foreach (var screen in profile.Screens)
+        if (viewed == null) return;
+        var preview = viewed;
+        double scale = Math.Min(Map.Width / preview.Width, Map.Height / preview.Height);
+        double x = (Map.Width - preview.Width * scale) / 2, y = (Map.Height - preview.Height * scale) / 2;
+        if (preview.Screens.Length > 1)
+            foreach (var screen in preview.Screens)
             {
                 var area = new Border
                 {
@@ -174,8 +165,8 @@ public partial class MainWindow : Window
                     BorderBrush = Brushes.Silver,
                     BorderThickness = new Thickness(1)
                 };
-                Canvas.SetLeft(area, x + (screen.X - profile.Left) * scale);
-                Canvas.SetTop(area, y + (screen.Y - profile.Top) * scale);
+                Canvas.SetLeft(area, x + (screen.X - preview.Left) * scale);
+                Canvas.SetTop(area, y + (screen.Y - preview.Top) * scale);
                 Map.Children.Add(area);
             }
         if (Current.Items == null) return;
@@ -205,6 +196,7 @@ public partial class MainWindow : Window
 
     private void Change(Action<LayoutGroup> edit, bool? ask = null)
     {
+        if (!Live) return;
         var next = new LayoutGroup { Slots = [.. group.Slots], Selected = group.Selected, History = [.. group.History] };
         edit(next);
         store.Save(profile.Key, next, ask ?? store.Ask);
@@ -216,10 +208,20 @@ public partial class MainWindow : Window
     {
         if (refreshing || Slots.SelectedIndex < 0) return;
         int index = Slots.SelectedIndex;
+        if (!Live)
+        {
+            group.Selected = index;
+            Preview();
+            return;
+        }
         Run(() => Change(g => g.Selected = index));
         if (group.Selected != index) Refresh();
     }
-    private void ToggleAsk(object sender, RoutedEventArgs e) => Run(() => Change(_ => { }, !store.Ask));
+    private void ToggleAsk(object sender, RoutedEventArgs e) => Run(() =>
+    {
+        store.Save(profile.Key, store.Get(profile.Key), !store.Ask);
+        Refresh();
+    });
     private void AddSlot(object sender, RoutedEventArgs e) => Run(() => Change(g =>
     {
         g.Slots.Add(new($"布局 {g.Slots.Count + 1}"));

@@ -24,6 +24,9 @@ internal sealed class LayoutStore(string directory)
     }
     private Data data = Read<Data>(Path.Combine(directory, "wpf-layouts.json"));
     public bool Ask => data.Ask;
+    public IEnumerable<DisplayProfile> Profiles => data.Groups.Keys
+        .Select(key => JsonSerializer.Deserialize<DisplayProfile>(key))
+        .OfType<DisplayProfile>().Where(p => p.Screens is { Length: > 0 } && p.Screens.Any(s => s.Primary));
     public LayoutGroup Get(string key) => data.Groups.GetValueOrDefault(key) ?? new();
 
     private static T Read<T>(string path) where T : new() =>

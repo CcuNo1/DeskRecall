@@ -18,20 +18,20 @@ internal record DisplayProfile(string Mode, Monitor[] Screens, string Targets)
     // First releases used a hash of the monitor bounds without DPI.
     public string OldKey => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
         JsonSerializer.Serialize(Screens.Select(s => new { s.DeviceName, s.X, s.Y, s.Width, s.Height, s.Primary })))));
-    public string Ratio
+    public string Ratio => Aspect(Primary.Width, Primary.Height);
+    public Dictionary<string, double> Rates { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public static string Aspect(int width, int height)
     {
-        get
+        if (width <= 0 || height <= 0) return "未知";
+        var a = width;
+        var b = height;
+        while (b != 0) (a, b) = (b, a % b);
+        return (width / a, height / a) switch
         {
-            var a = Primary.Width;
-            var b = Primary.Height;
-            while (b != 0) (a, b) = (b, a % b);
-            return (Primary.Width / a, Primary.Height / a) switch
-            {
-                (8, 5) => "16:10",
-                (43, 18) or (64, 27) => "21:9",
-                var (w, h) => $"{w}:{h}"
-            };
-        }
+            (8, 5) => "16:10",
+            (43, 18) or (64, 27) => "21:9",
+            var (w, h) => $"{w}:{h}"
+        };
     }
 
     public static DisplayProfile Current()
@@ -55,10 +55,26 @@ internal record DisplayProfile(string Mode, Monitor[] Screens, string Targets)
         if (error != 0) throw new Win32Exception(error);
         if (count == 0) throw new InvalidOperationException("正在切换显示器，请稍后重试。");
         var targets = paths.Take((int)count).OrderBy(p => p.Target).ToList();
+        // Preserve the original storage key. UI labels come from the Windows
+        // device numbers, not the connector type (which can be unknown).
         var mode = all.Count > 1 ? "双屏扩展" : count > 1 ? "双屏复制"
             : targets[0].Technology is -2147483648 or 11 or 13 or 6 ? "笔记本" : "外接显示器";
-        return new(mode, all.OrderBy(s => s.DeviceName, StringComparer.OrdinalIgnoreCase).ToArray(),
+        var profile = new DisplayProfile(mode, all.OrderBy(s => s.DeviceName, StringComparer.OrdinalIgnoreCase).ToArray(),
             string.Join(",", targets.Select(p => $"{p.Source}/{p.Technology}/{p.Target}/{p.Rotation}")));
+        foreach (var target in targets)
+        {
+            if (target.Denominator == 0 || target.Numerator == 0) continue;
+            var info = new TargetName
+            {
+                Type = 2,
+                Size = Marshal.SizeOf<TargetName>(),
+                Adapter = target.Adapter,
+                Target = target.Target
+            };
+            if (DisplayConfigGetDeviceInfo(ref info) == 0 && !string.IsNullOrEmpty(info.Path))
+                profile.Rates[info.Path] = (double)target.Numerator / target.Denominator;
+        }
+        return profile;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -76,10 +92,23 @@ internal record DisplayProfile(string Mode, Monitor[] Screens, string Targets)
     private struct DisplayPath
     {
         [FieldOffset(8)] public uint Source;
+        [FieldOffset(20)] public long Adapter;
         [FieldOffset(28)] public uint Target;
         [FieldOffset(36)] public int Technology;
         [FieldOffset(40)] public uint Rotation;
+        [FieldOffset(48)] public uint Numerator;
+        [FieldOffset(52)] public uint Denominator;
     }
+    [StructLayout(LayoutKind.Sequential, Pack = 4, CharSet = CharSet.Unicode)]
+    private struct TargetName
+    {
+        public int Type, Size;
+        public long Adapter;
+        public uint Target, Flags, Technology, EdidIds, Connector;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string Model;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Path;
+    }
+    [DllImport("user32")] private static extern int DisplayConfigGetDeviceInfo(ref TargetName name);
     [StructLayout(LayoutKind.Explicit, Size = 64)]
     private struct ModeInfo { [FieldOffset(0)] public uint Type; }
     private delegate bool Callback(nint handle, nint dc, nint rect, nint data);
