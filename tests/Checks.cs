@@ -27,9 +27,54 @@ internal static class Checks
     }
     private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
+    // Explicit opt-in. Never call Arrange or Restore on a real desktop.
+    private static void CheckLiveSnapshot()
+    {
+        var profile = DisplayProfile.Current();
+        var service = new IconLayoutService();
+        var icons = service.ReadItems();
+        Console.WriteLine($"Desktop icon count: {icons.Count}");
+        Check(icons.Count > 0, "desktop is readable");
+        Check(icons.Select(i => i.Identity).Distinct(StringComparer.OrdinalIgnoreCase).Count() == icons.Count,
+            "unique icon identities");
+        var outside = icons.Count(i => i.X < 0 || i.Y < 0 || i.X >= profile.Width || i.Y >= profile.Height);
+        Console.WriteLine($"Outside bounds: {outside}, duplicate positions: {icons.Count - icons.Select(i => (i.X,i.Y)).Distinct().Count()}");
+        Check(outside == 0, "coordinates meet restore preconditions");
+        Check(profile.Key == DisplayProfile.Current().Key && icons.SequenceEqual(service.ReadItems()),
+            "stable profile and positions across two reads");
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "DesktopLayoutAssistant");
+        var saved = new LayoutStore(folder).Get(profile.Key);
+        var current = icons.ToDictionary(i => i.Identity, StringComparer.OrdinalIgnoreCase);
+        void Compare(string label, Slot slot)
+        {
+            if (slot.Items == null) return;
+            int missing = 0, moved = 0;
+            foreach (var point in slot.Items)
+            {
+                if (!current.TryGetValue(point.Identity, out var now)) missing++;
+                else if (point.X != now.X || point.Y != now.Y) moved++;
+            }
+            Console.WriteLine($"{label}: same={slot.Items.Count - missing - moved}, moved={moved}, missing={missing}, added={icons.Count - slot.Items.Count + missing}");
+        }
+        for (int i = 0; i < saved.Slots.Count; i++) Compare($"Slot {i + 1}", saved.Slots[i]);
+        foreach (var entry in saved.History) Compare($"{entry.Saved:HH:mm:ss} {entry.Name}", entry);
+        var dir = Directory.CreateTempSubdirectory("DeskRecallSnapshot").FullName;
+        try
+        {
+            var group = new LayoutGroup();
+            group.Slots[0] = new("Snapshot", icons, DateTime.Now);
+            new LayoutStore(dir).Save(profile.Key, group, true);
+            var reloaded = new LayoutStore(dir).Get(profile.Key).Slots[0].Items;
+            Check(reloaded != null && icons.SequenceEqual(reloaded), "live snapshot round trip");
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args.Contains("--snapshot")) CheckLiveSnapshot();
         if (args.Contains("--display"))
         {
             var actual = DisplayProfile.Current();
