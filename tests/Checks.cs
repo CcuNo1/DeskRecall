@@ -78,6 +78,8 @@ internal static class Checks
         if (args.Contains("--display"))
         {
             var actual = DisplayProfile.Current();
+            if (actual.Screens.Length == 1 && actual.Targets.Contains("/-1/"))
+                Console.WriteLine("WARN Unknown display connector (-1). Verify the laptop/external label manually.");
             Console.WriteLine($"{actual.Mode} {actual.Width}x{actual.Height} {actual.Ratio} {actual.Primary.Dpi} dpi");
             Check(actual.Width > 0 && actual.Height > 0, "Windows display detection");
             var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DesktopLayoutAssistant");
