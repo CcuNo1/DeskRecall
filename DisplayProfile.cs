@@ -10,6 +10,7 @@ internal record Monitor(string DeviceName, int X, int Y, int Width, int Height, 
 internal record DisplayProfile(string Mode, Monitor[] Screens, string Targets)
 {
     public Monitor Primary => Screens.First(s => s.Primary);
+    public Dictionary<string, WorkArea> WorkAreas { get; } = new();
     public int Left => Screens.Min(s => s.X);
     public int Top => Screens.Min(s => s.Y);
     public int Width => Screens.Max(s => s.X + s.Width) - Left;
@@ -37,12 +38,14 @@ internal record DisplayProfile(string Mode, Monitor[] Screens, string Targets)
     public static DisplayProfile Current()
     {
         var all = new List<Monitor>();
+        var workAreas = new Dictionary<string, WorkArea>();
         if (!EnumDisplayMonitors(0, 0, (handle, _, _, _) =>
         {
             var info = new Info { Size = Marshal.SizeOf<Info>() };
             if (!GetMonitorInfo(handle, ref info)) return false;
             if (GetDpiForMonitor(handle, 0, out uint dpi, out _) != 0) dpi = 96;
             var r = info.Bounds;
+            workAreas[info.Device] = new(info.Work.X, info.Work.Y, info.Work.Right, info.Work.Bottom);
             all.Add(new(info.Device, r.X, r.Y, r.Right - r.X, r.Bottom - r.Y, (info.Flags & 1) != 0, dpi));
             return true;
         }, 0) || !all.Any(s => s.Primary)) throw new InvalidOperationException("未检测到主屏幕，请等待显示器连接稳定。");
@@ -61,6 +64,7 @@ internal record DisplayProfile(string Mode, Monitor[] Screens, string Targets)
             : targets[0].Technology is -2147483648 or 11 or 13 or 6 ? "笔记本" : "外接显示器";
         var profile = new DisplayProfile(mode, all.OrderBy(s => s.DeviceName, StringComparer.OrdinalIgnoreCase).ToArray(),
             string.Join(",", targets.Select(p => $"{p.Source}/{p.Technology}/{p.Target}/{p.Rotation}")));
+        foreach (var entry in workAreas) profile.WorkAreas[entry.Key] = entry.Value;
         foreach (var target in targets)
         {
             if (target.Denominator == 0 || target.Numerator == 0) continue;

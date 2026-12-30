@@ -14,15 +14,17 @@ public partial class MainWindow
         var button = (Button)sender;
         int index = (int)button.Tag;
         var owner = group;
-        var menu = new ContextMenu();
+        var menu = Menu();
         Add(menu, "重命名", () =>
         {
-            var name = Microsoft.VisualBasic.Interaction.InputBox("请输入布局名称", "DeskRecall", owner.Slots[index].Name).Trim();
-            if (name.Length > 0 && owner == group) Change(g => g.Slots[index] = g.Slots[index] with { Name = name });
+            var dialog = new PanelDialog("重命名布局", "为这份桌面布局起一个容易辨认的名字。", "保存名称") { Owner = this };
+            dialog.Rename(owner.Slots[index].Name);
+            if (dialog.ShowDialog() == true && owner == group && !RefreshDisplay())
+                Change(g => g.Slots[index] = g.Slots[index] with { Name = dialog.Input.Text.Trim() });
         });
         Add(menu, "删除布局", () =>
         {
-            if (Confirm($"删除「{owner.Slots[index].Name}」？") && owner == group)
+            if (Confirm($"删除「{owner.Slots[index].Name}」？", "删除布局") && owner == group)
                 Change(g =>
                 {
                     Keep(g, g.Slots[index], "删除前");
@@ -53,7 +55,7 @@ public partial class MainWindow
     {
         if (!Live || RefreshDisplay()) return;
         var owner = group;
-        if (Current.Items != null && !Confirm($"覆盖「{Current.Name}」？原布局会保留在历史记录中。")) return;
+        if (Current.Items != null && !Confirm($"覆盖「{Current.Name}」？原布局会保留在历史记录中。", "覆盖存档")) return;
         if (owner != group || RefreshDisplay()) return;
         var items = Snapshot();
         Change(g =>
@@ -82,7 +84,7 @@ public partial class MainWindow
         var before = Snapshot();
         Change(g => Keep(g, new("", before), reason));
         var result = desktop.Restore(items);
-        Status.Text = $"已请求恢复 {result.Restored} 个图标，跳过 {result.Missing} 个缺失图标";
+        Status.Text = $"回读核对：{result.Restored} 个到位，{result.Missing} 个缺失，{items.Count - result.Restored - result.Missing} 个未到位";
     }
 
     private void Undo(object sender, RoutedEventArgs e) => Run(() =>
@@ -94,7 +96,7 @@ public partial class MainWindow
     private static bool IsDesktopAction(Slot s) => s.Name is "恢复前" or "整理前" or "撤回前";
     private void History(object sender, RoutedEventArgs e)
     {
-        var menu = new ContextMenu();
+        var menu = Menu();
         var owner = group;
         foreach (var entry in group.History)
             Add(menu, $"{entry.Saved:MM-dd HH:mm:ss}    {entry.Name}  ·  {entry.Items!.Count} 个图标", () =>
@@ -106,23 +108,61 @@ public partial class MainWindow
 
     private void Arrange(object sender, RoutedEventArgs e)
     {
-        var menu = new ContextMenu();
-        Add(menu, "按系统默认方式整理", ArrangeDesktop);
+        var menu = Menu();
+        Add(menu, "紧凑排列", () => ArrangeDesktop(false));
+        Add(menu, "按名称排列", () => ArrangeDesktop(true));
         Popup(menu, (Button)sender);
     }
-    private void ArrangeDesktop()
+    private void ArrangeDesktop(bool alphabetical = false)
     {
         var owner = group;
-        if (!Live || !Confirm("即将重新排列桌面图标。继续吗？") || owner != group || RefreshDisplay()) return;
+        if (!Live || RefreshDisplay()) return;
         var before = Snapshot();
+        var plan = DesktopGrid.Plan(profile, before, desktop.Spacing(), alphabetical);
+        int count = DesktopGrid.Moved(before, plan);
+        if (count == 0)
+        {
+            Status.Text = "当前桌面已符合所选排列，无需移动。";
+            return;
+        }
+        var title = alphabetical ? "按名称排列" : "紧凑排列";
+        if (!Confirm($"预计移动 {count} 个图标，按列从上到下填满空位。每块屏幕独立排列，完成后可用 Ctrl + Z 撤回。", title)
+           || owner != group || !Live || RefreshDisplay()) return;
+        if (!Snapshot().SequenceEqual(before)) throw new InvalidOperationException("桌面已发生变化，请重新整理。");
+        ApplyArrangement(before, plan);
+    }
+    internal void ApplyArrangement(List<DesktopIcon> before, List<DesktopIcon> plan)
+    {
         Change(g => Keep(g, new("", before), "整理前"));
-        desktop.Arrange();
-        Status.Text = "已请求系统整理，可以按 Ctrl + Z 撤回";
+        desktop.Restore(plan);
+        var after = desktop.ReadItems();
+        var moved = DesktopGrid.Moved(before, after);
+        var unmatched = DesktopGrid.Moved(plan, after);
+        Status.Text = $"实际移动 {moved} 个图标，{unmatched} 个未到位。可按 Ctrl + Z 撤回";
+        if (moved == 0 || unmatched > 0)
+            Notice("整理结果", $"实际移动 {moved} 个图标，{unmatched} 个位置与计划不符。请检查桌面右键菜单「查看」中的自动排列和网格对齐。");
     }
 
+    private ContextMenu Menu() => new() { Style = (Style)FindResource("PopupMenu") };
     private void Add(ContextMenu menu, string label, Action action, bool enabled = true)
     {
-        var item = new MenuItem { Header = label, IsEnabled = enabled };
+        var item = new MenuItem
+        {
+            Header = label,
+            IsEnabled = enabled,
+            Style = (Style)FindResource("Choice"),
+            Tag = label switch
+            {
+                "重命名" => "\uE70F",
+                "删除布局" => "\uE74D",
+                "退出" => "\uE8BB",
+                "紧凑排列" => "\uE80A",
+                "按名称排列" => "\uE8CB",
+                "打开布局数据文件夹" => "\uE8B7",
+                _ => "\uE8A7"
+            }
+        };
+        if (label is "删除布局" or "退出") item.Foreground = System.Windows.Media.Brushes.Salmon;
         item.Click += (_, _) => Run(action);
         menu.Items.Add(item);
     }
@@ -140,7 +180,7 @@ public partial class MainWindow
     }
     private void TrayMenu()
     {
-        var menu = new ContextMenu();
+        var menu = Menu();
         Add(menu, "打开布局助手", ShowWindow);
         Add(menu, "恢复当前布局", () => { if (!Live || RefreshDisplay()) return; ShowWindow(); RestoreLayout(this, new()); }, Live && Current.Items != null);
         Add(menu, "自动整理…", () => { ShowWindow(); ArrangeDesktop(); }, Live);
@@ -152,22 +192,27 @@ public partial class MainWindow
     }
     private void Options(object sender, RoutedEventArgs e) => Run(() =>
     {
-        var menu = new ContextMenu();
-        Add(menu, "打开布局数据文件夹", OpenFolder);
-        Add(menu, "导入旧版存档…", () =>
+        var dialog = new PanelDialog("设置", "将鼠标移到两张样品卡上体验动效，点击选择，保存后应用。", "保存设置") { Owner = this };
+        dialog.Settings(store);
+        dialog.Folder.Click += (_, _) => Run(OpenFolder);
+        dialog.Import.IsEnabled = Live;
+        dialog.Import.Click += (_, _) => Run(() =>
         {
-            var entries = new ContextMenu();
+            var entries = Menu();
             var owner = group;
             foreach (var slot in store.Legacy(profile))
                 Add(entries, $"{slot.Name}   ·   {slot.Items!.Count} 个图标", () =>
                 {
-                    if (owner != group || RefreshDisplay()) return;
+                    if (!Live || owner != group || RefreshDisplay()) return;
                     Change(g => { g.Slots.Add(slot); g.Selected = g.Slots.Count - 1; });
                     Status.Text = "已复制旧存档，未移动图标";
                 });
             if (entries.Items.Count == 0) Add(entries, "未找到旧版存档", () => { }, false);
-            Popup(entries, (Button)sender);
-        }, Live);
-        Popup(menu, (Button)sender);
+            Popup(entries, dialog.Import);
+        });
+        if (dialog.ShowDialog() != true) return;
+        store.Preferences(dialog.Pulse.IsChecked == true, dialog.Tray.IsChecked == true, dialog.Ask.IsChecked == true);
+        Refresh();
+        Status.Text = store.Pulse ? "已应用脉冲动效" : "已应用弧光动效";
     });
 }

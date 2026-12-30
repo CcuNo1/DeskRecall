@@ -20,10 +20,14 @@ internal sealed class LayoutStore(string directory)
     private sealed class Data
     {
         public bool Ask { get; set; } = true;
+        public bool CloseToTray { get; set; }
+        public bool Pulse { get; set; }
         public Dictionary<string, LayoutGroup> Groups { get; set; } = [];
     }
     private Data data = Read<Data>(Path.Combine(directory, "wpf-layouts.json"));
     public bool Ask => data.Ask;
+    public bool CloseToTray => data.CloseToTray;
+    public bool Pulse => data.Pulse;
     public IEnumerable<DisplayProfile> Profiles => data.Groups.Keys
         .Select(key => JsonSerializer.Deserialize<DisplayProfile>(key))
         .OfType<DisplayProfile>().Where(p => p.Screens is { Length: > 0 } && p.Screens.Any(s => s.Primary));
@@ -33,10 +37,15 @@ internal sealed class LayoutStore(string directory)
         !File.Exists(path) ? new T() : JsonSerializer.Deserialize<T>(File.ReadAllText(path))
             ?? throw new InvalidDataException("布局文件无法读取，已保留原文件。");
 
-    public void Save(string key, LayoutGroup group, bool ask)
+    public void Save(string key, LayoutGroup group, bool ask) =>
+        Write(new Data { Ask = ask, Pulse = data.Pulse, CloseToTray = data.CloseToTray, Groups = new(data.Groups) { [key] = group } });
+
+    public void Preferences(bool pulse, bool closeToTray, bool ask) =>
+        Write(new Data { Ask = ask, Pulse = pulse, CloseToTray = closeToTray, Groups = data.Groups });
+
+    private void Write(Data next)
     {
         Directory.CreateDirectory(directory);
-        var next = new Data { Ask = ask, Groups = new(data.Groups) { [key] = group } };
         File.WriteAllText(file + ".tmp", JsonSerializer.Serialize(next));
         File.Move(file + ".tmp", file, true);
         data = next;

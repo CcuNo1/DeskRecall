@@ -11,9 +11,11 @@ internal static class Program
     private static void Main()
     {
         using var instance = new Mutex(true, "Local\\DesktopLayoutAssistant", out var first);
+        using var wake = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\DeskRecall.Show", out var created);
         if (!first)
         {
-            MessageBox.Show("桌面布局助手正在运行，请从系统托盘打开或退出旧版。", "DeskRecall");
+            if (!created) wake.Set();
+            else MessageBox.Show("请先右键系统托盘里的桌面布局助手，退出旧版。", "DeskRecall");
             return;
         }
         try
@@ -21,7 +23,11 @@ internal static class Program
             var app = new Application();
             var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "DesktopLayoutAssistant");
-            app.Run(new MainWindow(new LayoutStore(folder), new IconLayoutService(), DisplayProfile.Current));
+            var window = new MainWindow(new LayoutStore(folder), new IconLayoutService(), DisplayProfile.Current);
+            var listener = ThreadPool.RegisterWaitForSingleObject(wake, (_, _) =>
+                app.Dispatcher.BeginInvoke(window.ShowWindow), null, Timeout.Infinite, false);
+            try { app.Run(window); }
+            finally { listener.Unregister(null); }
         }
         catch (Exception ex)
         {

@@ -3,40 +3,13 @@
  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  Title="DeskRecall · 桌面布局助手" Width="1130" Height="766" MinWidth="720" MinHeight="492"
  WindowStartupLocation="CenterScreen" Background="#0C0D0F" Foreground="#F6F7F9"
- FontFamily="Microsoft YaHei UI" FontSize="18" UseLayoutRounding="True" WindowStyle="None">
+ FontFamily="Microsoft YaHei UI" FontSize="18" UseLayoutRounding="True" WindowStyle="None" Icon="Assets/DeskRecall.ico" ShowInTaskbar="True">
  <WindowChrome.WindowChrome>
   <WindowChrome CaptionHeight="0" GlassFrameThickness="0" CornerRadius="0" ResizeBorderThickness="5"/>
  </WindowChrome.WindowChrome>
  <Window.Resources>
-  <SolidColorBrush x:Key="Muted" Color="#B0B3BB"/>
-  <LinearGradientBrush x:Key="Paint" StartPoint="0,0" EndPoint="0,1">
-   <GradientStop Color="#FF8874" Offset="0"/><GradientStop Color="#FF361F" Offset=".1"/>
-   <GradientStop Color="#EA1205" Offset=".56"/><GradientStop Color="#B00903" Offset=".94"/><GradientStop Color="#FF4231" Offset="1"/>
-  </LinearGradientBrush>
-  <LinearGradientBrush x:Key="Dark" StartPoint="0,0" EndPoint="1,.45">
-   <GradientStop Color="#242529" Offset="0"/><GradientStop Color="#111215" Offset="1"/>
-  </LinearGradientBrush>
-  <Style TargetType="Button">
-   <Setter Property="Foreground" Value="#F4F4F5"/><Setter Property="Background" Value="Transparent"/>
-   <Setter Property="BorderBrush" Value="Transparent"/><Setter Property="Cursor" Value="Hand"/>
-   <Setter Property="Padding" Value="12,7"/><Setter Property="FontWeight" Value="SemiBold"/>
-   <Setter Property="Template">
-    <Setter.Value>
-     <ControlTemplate TargetType="Button">
-      <Grid Background="Transparent">
-       <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="4"/>
-       <Border x:Name="Hover" Background="White" Opacity="0" CornerRadius="4"/>
-       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/>
-      </Grid>
-      <ControlTemplate.Triggers>
-       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Hover" Property="Opacity" Value=".09"/></Trigger>
-       <Trigger Property="IsPressed" Value="True"><Setter TargetName="Hover" Property="Opacity" Value=".19"/></Trigger>
-       <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".43"/></Trigger>
-      </ControlTemplate.Triggers>
-     </ControlTemplate>
-    </Setter.Value>
-   </Setter>
-  </Style>
+  <ResourceDictionary>
+  <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="Rosso.xaml"/></ResourceDictionary.MergedDictionaries>
   <Style x:Key="Action" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
    <Setter Property="Width" Value="228"/><Setter Property="Height" Value="60"/>
    <Setter Property="FontSize" Value="20"/>
@@ -57,54 +30,40 @@
     </Setter.Value>
    </Setter>
   </Style>
-  <Style TargetType="ListBoxItem">
-   <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-   <Setter Property="Cursor" Value="Hand"/>
-   <Setter Property="Template">
-    <Setter.Value>
-     <ControlTemplate TargetType="ListBoxItem">
-      <Grid Width="364" Height="126" Margin="0,0,0,16">
-       <Path x:Name="Card" Data="M1 1H345L363 19V125H1Z" Stroke="#414249" Fill="{StaticResource Dark}"/>
-       <Path x:Name="Accent" Visibility="Collapsed" Data="M1 1H6V125H1Z M256 125L287 74H296L265 125Z M273 125L304 74H313L282 125Z M290 125L321 74H330L299 125Z" Fill="#FF3727" Opacity=".35"/>
-       <ContentPresenter/>
-      </Grid>
-      <ControlTemplate.Triggers>
-       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Card" Property="Stroke" Value="#ACADB0"/></Trigger>
-       <Trigger Property="IsSelected" Value="True">
-        <Setter TargetName="Card" Property="Stroke" Value="#FF3524"/>
-        <Setter TargetName="Card" Property="Fill">
-         <Setter.Value><LinearGradientBrush StartPoint="0,0" EndPoint="1,.2"><GradientStop Color="#63100D"/><GradientStop Color="#200F12" Offset="1"/></LinearGradientBrush></Setter.Value>
-        </Setter>
-        <Setter TargetName="Accent" Property="Visibility" Value="Visible"/>
-       </Trigger>
-      </ControlTemplate.Triggers>
-     </ControlTemplate>
-    </Setter.Value>
-   </Setter>
-  </Style>
-  <Style TargetType="MenuItem"><Setter Property="FontSize" Value="15"/><Setter Property="Foreground" Value="#17181A"/></Style>
+  </ResourceDictionary>
  </Window.Resources>
- <Viewbox Stretch="Uniform">
-  <Canvas Width="1440" Height="964" Background="#0D0E10">
-   <Grid Width="1440" Height="68" Background="#0A0B0D" MouseLeftButtonDown="DragTitle">
-    <Path HorizontalAlignment="Left" Margin="42,20,0,0" Data="M0 27L11 8H20L9 27ZM4 0H37L42 8L31 27H14L19 19H26L32 8H0Z" Fill="{StaticResource Paint}"/>
+ <Grid x:Name="Surface" Background="#0D0E10">
+  <Grid.LayoutTransform><ScaleTransform x:Name="Zoom"/></Grid.LayoutTransform>
+  <Grid.RowDefinitions><RowDefinition Height="68"/><RowDefinition Height="88"/><RowDefinition Height="*"/><RowDefinition Height="80"/></Grid.RowDefinitions>
+   <Grid  Height="68" Background="#0A0B0D" MouseLeftButtonDown="DragTitle">
+    <Image RenderOptions.BitmapScalingMode="HighQuality" Source="Assets/DeskRecall.png" Width="48" Height="48" Margin="32,0,0,0" HorizontalAlignment="Left"/>
     <TextBlock Margin="94,13,0,0" FontFamily="Arial" FontSize="30" FontWeight="Black" FontStyle="Italic" Text="DeskRecall"/>
     <TextBlock Margin="307,21,0,0" FontSize="17" Foreground="{StaticResource Muted}" Text="桌面布局助手"/>
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,22,0">
      <Button Click="Options" FontSize="16" Margin="0,0,25,0"><StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE713;" Margin="0,3,10,0"/><TextBlock Text="设置"/></StackPanel></Button>
-     <Button Click="Minimize" Width="51" Content="─" ToolTip="最小化"/>
-     <Button Click="ToggleSize" Width="51" Content="□" ToolTip="最大化或还原"/>
-     <Button Click="Exit" Width="51" Content="×" FontSize="26" ToolTip="退出"/>
+     <Button x:Name="MinButton" Click="Minimize" Width="51" Content="─" ToolTip="最小化"/>
+     <Button x:Name="MaxButton" Click="ToggleSize" Width="51" Content="□" ToolTip="最大化或还原"/>
+     <Button Click="Exit" Width="51" Content="×" FontSize="26" ToolTip="关闭"/>
     </StackPanel>
    </Grid>
-   <Border Canvas.Top="68" Width="1440" Height="88" Background="#151619" BorderBrush="#303238" BorderThickness="0,1"/>
-   <StackPanel x:Name="Modes" Canvas.Left="32" Canvas.Top="69" Orientation="Horizontal"/>
-   <TextBlock x:Name="OutputName" Canvas.Right="325" Canvas.Top="101" FontSize="16" Foreground="{StaticResource Muted}"/>
-   <TextBlock x:Name="Resolution" Canvas.Right="44" Canvas.Top="99" FontSize="23" FontFamily="Bahnschrift" FontWeight="Bold"/>
-   <Path Data="M50 190L44 209H49L55 190Z M58 190L52 209H57L63 190Z M66 190L60 209H65L71 190Z" Fill="#FF3021"/>
-   <TextBlock Canvas.Left="82" Canvas.Top="181" FontSize="24" FontWeight="Bold" Text="我的布局"/>
-   <Button x:Name="AddButton" Canvas.Right="1020" Canvas.Top="179" Foreground="{StaticResource Muted}" FontSize="17" Click="AddSlot" Content="＋  新增布局"/>
-   <ListBox x:Name="Slots" Canvas.Left="44" Canvas.Top="235" Width="387" Height="445" BorderThickness="0" Background="Transparent"
+
+ <Border Grid.Row="1" Background="#151619" BorderBrush="#303238" BorderThickness="0,1">
+  <Grid Margin="30,0,44,0">
+   <StackPanel x:Name="Modes" Orientation="Horizontal" HorizontalAlignment="Left"/>
+   <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+    <TextBlock x:Name="OutputName" FontSize="16" Foreground="{StaticResource Muted}" Margin="0,0,28,0"/>
+    <TextBlock x:Name="Resolution" FontSize="23" FontFamily="Bahnschrift" FontWeight="Bold"/>
+   </StackPanel>
+  </Grid>
+ </Border>
+ <Grid Grid.Row="2" Margin="38,0,44,24">
+  <Grid.ColumnDefinitions><ColumnDefinition Width="400"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+  <Grid Margin="0,0,27,0">
+   <Grid.RowDefinitions><RowDefinition Height="77"/><RowDefinition Height="*"/><RowDefinition Height="84"/><RowDefinition Height="64"/></Grid.RowDefinitions>
+   <Grid><TextBlock FontWeight="Bold" FontSize="24" VerticalAlignment="Center"><Run Foreground="#FF3627" FontFamily="Bahnschrift" FontStyle="Italic">///&#160;</Run> 我的布局</TextBlock>
+    <Button x:Name="AddButton" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource Muted}" FontSize="17" Click="AddSlot" Content="＋  新增布局"/>
+   </Grid>
+   <ListBox x:Name="Slots" Grid.Row="1" Margin="-5,0,-13,0" Padding="0,5,0,0" ScrollViewer.CanContentScroll="False" BorderThickness="0" Background="Transparent"
             ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto" SelectionChanged="SelectSlot">
     <ListBox.ItemTemplate>
      <DataTemplate>
@@ -116,15 +75,16 @@
         </Style></TextBlock.Style>
        </TextBlock>
        <Path Data="M107 36L97 91" Stroke="#6B4848"/>
-       <TextBlock Canvas.Left="123" Canvas.Top="31" Width="174" FontSize="22" FontWeight="Bold" Foreground="White" Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+       <TextBlock Canvas.Left="123" Canvas.Top="31" Width="174" FontSize="22" FontWeight="Bold" Foreground="White" ToolTip="{Binding Name}" Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
        <TextBlock Canvas.Left="123" Canvas.Top="69" Foreground="#C6C7CB" FontSize="16" Text="{Binding Info}"/>
        <Button IsEnabled="{Binding Editable}" Tag="{Binding Index}" Canvas.Left="297" Canvas.Top="40" Width="56" Height="46" Content="•••" ToolTip="重命名或删除" Click="SlotMenu"/>
       </Canvas>
      </DataTemplate>
     </ListBox.ItemTemplate>
    </ListBox>
-   <Path Data="M437 184V855 M44 695H408" Stroke="#303238"/>
-   <Button Canvas.Left="33" Canvas.Top="714" Click="ToggleAsk" ToolTip="切换时只提醒，不会自动移动图标">
+
+   <Border Grid.Row="2" BorderThickness="0,1,0,0" BorderBrush="#333439"/>
+   <Button Grid.Row="2" Padding="0" VerticalAlignment="Center" Click="ToggleAsk" ToolTip="切换时只提醒，不会自动移动图标">
     <Grid Width="362" Height="36">
      <TextBlock Text="切屏时询问恢复" VerticalAlignment="Center"/>
      <Border x:Name="Switch" HorizontalAlignment="Right" Width="54" Height="28" CornerRadius="14">
@@ -132,28 +92,44 @@
      </Border>
     </Grid>
    </Button>
-   <Button x:Name="HistoryButton" Canvas.Left="44" Canvas.Top="792" Width="364" Height="60" Background="{StaticResource Dark}" BorderBrush="#3C3D40" Click="History" Content="历史记录"/>
-   <Path Data="M474 190L468 209H473L479 190Z M482 190L476 209H481L487 190Z M490 190L484 209H489L495 190Z" Fill="#FF3021"/>
-   <TextBlock Canvas.Left="506" Canvas.Top="181" FontSize="24" FontWeight="Bold" Text="布局预览"/>
-   <TextBlock x:Name="ModeLabel" Canvas.Right="44" Canvas.Top="188" Foreground="{StaticResource Muted}" FontSize="17" Text="精确恢复"/>
-   <Border Canvas.Left="464" Canvas.Top="231" Width="936" Height="530" BorderBrush="#393A3E" BorderThickness="1" CornerRadius="7" Background="#060607">
-    <Grid Width="928" Height="522" ClipToBounds="True">
-     <Image Source="Assets/Rosso.png" Stretch="Fill"/>
-     <Canvas x:Name="Map" Width="928" Height="522" IsHitTestVisible="True"/>
-     <Border x:Name="Empty" Background="#A407080A" CornerRadius="6">
-      <TextBlock x:Name="EmptyText" FontSize="22" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-     </Border>
+   <Button x:Name="HistoryButton" Grid.Row="3" Width="364" Height="60" Background="{StaticResource Dark}" BorderBrush="#3C3D40" Click="History" Content="历史记录"/>
+
+  </Grid>
+  <Border Grid.Column="1" BorderBrush="#2D2E31" BorderThickness="1,0,0,0" Padding="30,0,0,0">
+   <Grid>
+    <Grid.RowDefinitions><RowDefinition Height="77"/><RowDefinition Height="*"/><RowDefinition Height="96"/></Grid.RowDefinitions>
+    <Grid><TextBlock VerticalAlignment="Center" FontSize="24" FontWeight="Bold"><Run Foreground="#FF3627" FontFamily="Bahnschrift" FontStyle="Italic">///&#160;</Run> 布局预览</TextBlock>
+     <TextBlock x:Name="ModeLabel" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource Muted}" FontSize="17"/>
     </Grid>
-   </Border>
-   <TextBlock x:Name="Selection" Canvas.Left="468" Canvas.Top="785" Width="425" TextTrimming="CharacterEllipsis" FontSize="22" FontWeight="Bold"/>
-   <TextBlock x:Name="Details" Canvas.Left="468" Canvas.Top="824" Foreground="{StaticResource Muted}" FontSize="16"/>
-   <Button x:Name="SaveButton" Canvas.Left="918" Canvas.Top="792" Style="{StaticResource Action}" Background="{StaticResource Dark}" BorderBrush="#54555A" Click="SaveLayout">
+    <Border Grid.Row="1" BorderBrush="#393A3E" BorderThickness="1" CornerRadius="7" Background="#060607" Padding="4">
+     <Grid ClipToBounds="True" SizeChanged="PreviewResized">
+      <Image Source="Assets/Rosso.png" Stretch="UniformToFill"/>
+      <Canvas x:Name="Map" Width="928" Height="522"/>
+      <Border x:Name="Empty" Background="#A407080A" CornerRadius="6">
+       <TextBlock x:Name="EmptyText" FontSize="22" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+     </Grid>
+    </Border>
+    <Grid Grid.Row="2" VerticalAlignment="Bottom">
+     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
+      <TextBlock x:Name="Selection" TextTrimming="CharacterEllipsis" FontSize="22" FontWeight="Bold"/>
+      <TextBlock x:Name="Details" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Muted}" Margin="0,6,0,0" FontSize="16"/>
+     </StackPanel>
+     <StackPanel Orientation="Horizontal" Grid.Column="1">
+   <Button x:Name="SaveButton" Margin="0,0,20,0" Style="{StaticResource Action}" Background="{StaticResource Dark}" BorderBrush="#54555A" Click="SaveLayout">
     <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE74E;" Margin="0,4,14,0"/><TextBlock Text="保存当前布局"/></StackPanel>
    </Button>
-   <Button x:Name="RestoreButton" Canvas.Left="1168" Canvas.Top="792" Style="{StaticResource Action}" Background="{StaticResource Paint}" BorderBrush="#FF5740" Click="RestoreLayout">
+   <Button x:Name="RestoreButton"  Style="{StaticResource Action}" Background="{StaticResource Paint}" BorderBrush="#FF5740" Click="RestoreLayout">
     <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE777;" Margin="0,4,14,0"/><TextBlock Text="恢复布局"/></StackPanel>
    </Button>
-   <Border Canvas.Top="884" Height="80" Width="1440" BorderThickness="0,1,0,0" BorderBrush="#343539">
+
+     </StackPanel>
+    </Grid>
+   </Grid>
+  </Border>
+ </Grid>
+   <Border Grid.Row="3" BorderThickness="0,1,0,0" BorderBrush="#343539">
     <Border.Background><DrawingBrush TileMode="Tile" Viewport="0,0,9,9" ViewportUnits="Absolute">
      <DrawingBrush.Drawing><DrawingGroup>
       <GeometryDrawing Brush="#101113" Geometry="M0 0H9V9H0Z"/>
@@ -161,11 +137,12 @@
      </DrawingGroup></DrawingBrush.Drawing>
     </DrawingBrush></Border.Background>
    </Border>
-   <Button x:Name="UndoButton" Canvas.Left="32" Canvas.Top="903" Click="Undo" ToolTip="Ctrl + Z" Content="↶   撤回上一步"/>
-   <Button x:Name="ArrangeButton" Canvas.Left="234" Canvas.Top="903" Click="Arrange" Content="自动整理  ⌄"/>
-   <TextBlock x:Name="Status" Width="730" TextTrimming="CharacterEllipsis" Canvas.Left="421" Canvas.Top="913" Foreground="#D0D1D5" FontSize="16"/>
-   <Path Data="M1190 933l9-18h6l-9 18Z M1202 933l9-18h6l-9 18Z M1214 933l9-18h6l-9 18Z" Fill="#FF3627"/>
-   <TextBlock Canvas.Left="1249" Canvas.Top="911" FontStyle="Italic" FontFamily="Bahnschrift" FontWeight="Bold" FontSize="21" Text="ROSSO  /  01"/>
-  </Canvas>
- </Viewbox>
+
+ <DockPanel Grid.Row="3" VerticalAlignment="Center" Margin="32,0,44,0">
+  <Button x:Name="UndoButton" Click="Undo" ToolTip="Ctrl + Z" Content="↶   撤回上一步"/>
+  <Button x:Name="ArrangeButton" Margin="32,0,22,0" Click="Arrange" Content="自动整理  ⌃"/>
+  <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" FontStyle="Italic" FontFamily="Bahnschrift" FontWeight="Bold" FontSize="21"><Run Foreground="#FF3627">///  </Run>ROSSO  /  01</TextBlock>
+  <TextBlock x:Name="Status" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}" VerticalAlignment="Center" Margin="0,0,15,0" Foreground="#D0D1D5" FontSize="16"/>
+ </DockPanel>
+ </Grid>
 </Window>

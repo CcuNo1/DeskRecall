@@ -8,7 +8,7 @@ internal interface IDesktop
 {
     List<DesktopIcon> ReadItems();
     RestoreResult Restore(List<DesktopIcon> saved);
-    void Arrange();
+    (int Width, int Height) Spacing();
 }
 
 internal sealed record DesktopIcon(string Name, int DuplicateIndex, int X, int Y)
@@ -52,12 +52,12 @@ internal sealed class IconLayoutService : IDesktop
                 for (var i = 0; i < count; i++)
                 {
                     var name = ReadName(view, process, buffer, i);
-                    if (string.IsNullOrWhiteSpace(name)) continue;
+                    if (string.IsNullOrWhiteSpace(name)) throw new InvalidOperationException("部分图标无法读取，已停止操作。");
                     var occurrence = nameCounts.GetValueOrDefault(name);
                     nameCounts[name] = occurrence + 1;
-                    SendMessage(view, LvmGetItemPosition, (IntPtr)i, buffer);
-                    if (!ReadProcessMemory(process, buffer, out NativePoint point, Marshal.SizeOf<NativePoint>(), out _))
-                        continue;
+                    if (SendMessage(view, LvmGetItemPosition, (IntPtr)i, buffer) == 0 ||
+                        !ReadProcessMemory(process, buffer, out NativePoint point, Marshal.SizeOf<NativePoint>(), out _))
+                        throw new InvalidOperationException("无法读取图标位置，请重试。");
                     output.Add(new DesktopIcon(name, occurrence, point.X, point.Y));
                 }
                 return output;
@@ -70,28 +70,31 @@ internal sealed class IconLayoutService : IDesktop
     public RestoreResult Restore(List<DesktopIcon> saved)
     {
         var current = ReadItems();
-        var currentByIdentity = current.ToDictionary(item => item.Identity, StringComparer.OrdinalIgnoreCase);
-        var restored = 0;
+        var indexes = current.Select((item, index) => (item, index)).ToDictionary(pair => pair.item.Identity, StringComparer.OrdinalIgnoreCase);
         foreach (var item in saved)
         {
-            if (!currentByIdentity.TryGetValue(item.Identity, out var present)) continue;
-            SetPosition(present, item.X, item.Y);
-            restored++;
+            if (indexes.TryGetValue(item.Identity, out var found) &&
+                (found.item.X != item.X || found.item.Y != item.Y))
+                SetPosition(found.index, item.X, item.Y);
         }
-        return new RestoreResult(restored, Math.Max(0, saved.Count - restored));
+        var after = ReadItems().ToDictionary(i => i.Identity, StringComparer.OrdinalIgnoreCase);
+        int matched = 0, missing = 0;
+        foreach (var item in saved)
+        {
+            if (!after.TryGetValue(item.Identity, out var now)) missing++;
+            else if (now.X == item.X && now.Y == item.Y) matched++;
+        }
+        return new(matched, missing);
     }
 
-    public void Arrange()
+    public (int Width, int Height) Spacing()
     {
-        var view = FindDesktopView();
-        SendMessage(view, LvmFirst + 22, (IntPtr)0, IntPtr.Zero);
+        int size = (int)SendMessage(FindDesktopView(), LvmFirst + 51, 0, 0);
+        return (size & 0xffff, (size >> 16) & 0xffff);
     }
 
-    private void SetPosition(DesktopIcon item, int x, int y)
+    private static void SetPosition(int index, int x, int y)
     {
-        var current = ReadItems();
-        var index = current.FindIndex(candidate => candidate.Identity.Equals(item.Identity, StringComparison.OrdinalIgnoreCase));
-        if (index < 0) return;
         var view = FindDesktopView();
         var process = OpenListViewProcess(view);
         var remotePoint = VirtualAllocEx(process, IntPtr.Zero, (UIntPtr)Marshal.SizeOf<NativePoint>(), MemCommit | MemReserve, PageReadWrite);

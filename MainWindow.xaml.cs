@@ -32,11 +32,19 @@ public partial class MainWindow : Window
         selectedTab = OutputTab;
         group = store.Get(profile.Key);
         InitializeComponent();
+        Tag = store.Pulse ? "Pulse" : "Arc";
         Width = Math.Min(Width, SystemParameters.WorkArea.Width * .95);
         Height = Math.Min(Height, SystemParameters.WorkArea.Height * .95);
+        SizeChanged += (_, e) => ResizeSurface(e.NewSize);
+        StateChanged += (_, _) =>
+        {
+            MaxButton.Content = WindowState == WindowState.Maximized ? "❐" : "□";
+        };
         if (useTray) SourceInitialized += (_, _) =>
         {
-            tray = new DesktopTray((HwndSource)PresentationSource.FromVisual(this)!);
+            var source = (HwndSource)PresentationSource.FromVisual(this)!;
+            source.AddHook(WindowBounds.Hook);
+            tray = new DesktopTray(source);
             tray.Open += ShowWindow;
             tray.Menu += TrayMenu;
             tray.DisplayChanged += () => { timer.Stop(); timer.Start(); };
@@ -57,10 +65,28 @@ public partial class MainWindow : Window
     private void Run(Action action)
     {
         try { action(); }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "DeskRecall", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        catch (Exception ex) { Notice("操作未完成", ex.Message); }
     }
-    private bool Confirm(string question) => MessageBox.Show(this, question, "DeskRecall",
-        MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+    internal void ResizeSurface(Size size)
+    {
+        double zoom = Math.Clamp(Math.Min(size.Width / 1390, size.Height / 932), .48, 1.35);
+        Zoom.ScaleX = Zoom.ScaleY = zoom;
+    }
+    private bool Confirm(string question, string verb = "确认") =>
+        new PanelDialog(verb, question, verb) { Owner = this }.ShowDialog() == true;
+    private void Notice(string heading, string message)
+    {
+        var dialog = new PanelDialog(heading, message, "知道了") { Owner = this };
+        dialog.Cancel.Visibility = Visibility.Collapsed;
+        dialog.ShowDialog();
+    }
+    private void PreviewResized(object sender, SizeChangedEventArgs e)
+    {
+        if (Map == null || e.NewSize.Width <= 0 || e.NewSize.Height <= 0) return;
+        Map.Width = e.NewSize.Width;
+        Map.Height = e.NewSize.Height;
+        Preview();
+    }
 
     private void DragTitle(object sender, MouseButtonEventArgs e)
     {
@@ -71,11 +97,14 @@ public partial class MainWindow : Window
         WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
     private void Minimize(object sender, RoutedEventArgs e)
     {
-        if (tray?.Available == true) Hide();
-        else WindowState = WindowState.Minimized;
+        WindowState = WindowState.Minimized;
     }
-    private void Exit(object sender, RoutedEventArgs e) => Close();
-    private void ShowWindow()
+    private void Exit(object sender, RoutedEventArgs e)
+    {
+        if (store.CloseToTray && tray?.Available == true) Hide();
+        else Close();
+    }
+    internal void ShowWindow()
     {
         Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
@@ -119,6 +148,7 @@ public partial class MainWindow : Window
 
     private void Refresh()
     {
+        Tag = store.Pulse ? "Pulse" : "Arc";
         refreshing = true;
         Slots.ItemsSource = group.Slots.Select((s, i) => new
         {
@@ -214,7 +244,13 @@ public partial class MainWindow : Window
             Preview();
             return;
         }
-        Run(() => Change(g => g.Selected = index));
+        Run(() =>
+        {
+            var next = new LayoutGroup { Slots = group.Slots, History = group.History, Selected = index };
+            store.Save(profile.Key, next, store.Ask);
+            group = next;
+            Preview();
+        });
         if (group.Selected != index) Refresh();
     }
     private void ToggleAsk(object sender, RoutedEventArgs e) => Run(() =>

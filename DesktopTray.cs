@@ -21,9 +21,10 @@ internal sealed class DesktopTray : IDisposable
             Window = source.Handle,
             Id = 1,
             CallbackMessage = Callback,
-            Icon = LoadIcon(0, 32512),
+            Icon = ExtractIcon(0, Environment.ProcessPath!, 0),
             Tip = "DeskRecall · 桌面布局助手"
         };
+        if (data.Icon == 1) data.Icon = 0;
         source.AddHook(Hook);
         Add();
     }
@@ -54,6 +55,7 @@ internal sealed class DesktopTray : IDisposable
     {
         source.RemoveHook(Hook);
         Shell_NotifyIcon(2, ref data);
+        if (data.Icon != 0) DestroyIcon(data.Icon);
     }
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct IconData
@@ -71,7 +73,8 @@ internal sealed class DesktopTray : IDisposable
         public Guid Guid;
         public nint BalloonIcon;
     }
-    [DllImport("user32", CharSet = CharSet.Unicode)] private static extern nint LoadIcon(nint instance, nint id);
+    [DllImport("shell32", CharSet = CharSet.Unicode)] private static extern nint ExtractIcon(nint instance, string exe, uint index);
+    [DllImport("user32")] private static extern bool DestroyIcon(nint icon);
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessage(string message);
     [DllImport("user32")] private static extern bool SetForegroundWindow(nint window);
     [DllImport("shell32", CharSet = CharSet.Unicode)] private static extern bool Shell_NotifyIcon(uint command, ref IconData data);

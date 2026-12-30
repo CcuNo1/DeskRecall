@@ -15,7 +15,7 @@ internal sealed class MemoryDesktop : IDesktop
         Items = [.. saved];
         return new(saved.Count, 0);
     }
-    public void Arrange() => throw new InvalidOperationException();
+    public (int Width, int Height) Spacing() => (132, 144);
 }
 
 internal static class Checks
@@ -26,6 +26,19 @@ internal static class Checks
         Console.WriteLine("PASS " + name);
     }
     private static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    private static void Render(FrameworkElement root, int w, int h, string name)
+    {
+        root.Measure(new Size(w, h));
+        root.Arrange(new Rect(0, 0, w, h));
+        root.UpdateLayout();
+        var bitmap = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(root);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        Directory.CreateDirectory("artifacts");
+        using var file = File.Create($"artifacts/{name}.png");
+        encoder.Save(file);
+    }
 
     // Explicit opt-in. Never call Arrange or Restore on a real desktop.
     private static void CheckLiveSnapshot()
@@ -59,6 +72,10 @@ internal static class Checks
         }
         for (int i = 0; i < saved.Slots.Count; i++) Compare($"Slot {i + 1}", saved.Slots[i]);
         foreach (var entry in saved.History) Compare($"{entry.Saved:HH:mm:ss} {entry.Name}", entry);
+        var spacing = service.Spacing();
+        var plan = DesktopGrid.Plan(profile, icons, spacing, false);
+        Console.WriteLine($"Read-only preview. Grid {spacing.Width} x {spacing.Height}, moves {DesktopGrid.Moved(icons, plan)}");
+        Check(plan.Count == icons.Count && plan.DistinctBy(i => (i.X, i.Y)).Count() == icons.Count, "live arrangement plan without moving icons");
         var dir = Directory.CreateTempSubdirectory("DeskRecallSnapshot").FullName;
         try
         {
@@ -117,19 +134,23 @@ internal static class Checks
             Check(window.Map.Children.Count == 23 && window.RestoreButton.IsEnabled, "save and preview");
             if (args.Contains("--render"))
             {
-                window.Width = 1440;
-                window.Height = 964;
-                var root = (FrameworkElement)window.Content;
-                root.Measure(new Size(1440, 964));
-                root.Arrange(new Rect(0, 0, 1440, 964));
-                root.UpdateLayout();
-                var bitmap = new RenderTargetBitmap(1440, 964, 96, 96, PixelFormats.Pbgra32);
-                bitmap.Render(root);
-                var encoder = new PngBitmapEncoder();
-                encoder.Frames.Add(BitmapFrame.Create(bitmap));
-                Directory.CreateDirectory("artifacts");
-                using var file = File.Create("artifacts/WPF.png");
-                encoder.Save(file);
+                foreach (var (w, h) in new[] { (720, 492), (1440, 900), (1600, 900) })
+                {
+                    window.ResizeSurface(new Size(w, h));
+                    Render(window.Surface, w, h, $"Rosso-{w}");
+                    Check(Math.Abs(window.Surface.ActualWidth * window.Zoom.ScaleX - w) < 2 &&
+                          Math.Abs(window.Surface.ActualHeight * window.Zoom.ScaleY - h) < 2, $"responsive {w}x{h}");
+                }
+                var preferences = new PanelDialog("设置", "将鼠标移到两张样品卡上体验动效，点击选择，保存后应用。", "保存设置");
+                preferences.Settings(store);
+                Render((FrameworkElement)preferences.Content, 630, 636, "Preferences");
+                var rename = new PanelDialog("重命名布局", "为这份桌面布局起一个容易辨认的名字。", "保存名称");
+                rename.Rename("日常办公");
+                Render((FrameworkElement)rename.Content, 460, 260, "Rename");
+                rename.Input.Text = " ";
+                Check(!rename.Accept.IsEnabled, "empty input blocked");
+                rename.Input.Text = "我的布局";
+                Check(rename.Accept.IsEnabled, "native WPF input accepted");
             }
             foreach (int tab in new[] { 0, 2, 3 })
             {
@@ -177,6 +198,16 @@ internal static class Checks
             Click(Tab(3));
             Check(window.Map.Children.Count == 25 && !window.RestoreButton.IsEnabled, "extended preview includes both monitors");
             Click(Tab(1));
+            var before = desktop.ReadItems();
+            var plan = DesktopGrid.Plan(profile, before, desktop.Spacing(), false);
+            Check(DesktopGrid.Moved(before, plan) > 0 && DesktopGrid.Moved(plan, DesktopGrid.Plan(profile, plan, desktop.Spacing(), false)) == 0, "compact arrangement is idempotent");
+            window.ApplyArrangement(before, plan);
+            Check(desktop.Items.SequenceEqual(plan), "arrangement applied to simulation");
+            Click(window.UndoButton);
+            Check(desktop.Items.SequenceEqual(before), "undo simulated arrangement");
+            store.Preferences(true, true, false);
+            var preferencesAfterRestart = new LayoutStore(folderName);
+            Check(preferencesAfterRestart.Pulse && preferencesAfterRestart.CloseToTray && !preferencesAfterRestart.Ask, "saved preferences");
             for (int i = 0; i < 11; i++) Click(window.RestoreButton);
             var reloaded = new LayoutStore(folderName).Get(profile.Key);
             Check(reloaded.Slots[0].Items?.Count == 23 && reloaded.History.Count == 10, "persistence and history cap");
