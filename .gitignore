@@ -1,0 +1,13 @@
+# .NET build output
+[Bb]in/
+[Oo]bj/
+.vs/
+*.user
+*.suo
+TestResults/
+artifacts/
+# Local backups and private data
+*.bundle
+*.local.json
+layouts.json
+.env

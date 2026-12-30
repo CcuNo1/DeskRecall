@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="820" viewBox="0 0 1280 820">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#080b18"/><stop offset=".48" stop-color="#11152b"/><stop offset="1" stop-color="#201438"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#73e8ff"/><stop offset=".48" stop-color="#8d7bff"/><stop offset="1" stop-color="#df70ff"/>
+    </linearGradient>
+    <linearGradient id="accent2" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#66e6ff"/><stop offset="1" stop-color="#9b78ff"/>
+    </linearGradient>
+    <filter id="glow"><feGaussianBlur stdDeviation="12" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="160%"><feDropShadow dx="0" dy="18" stdDeviation="24" flood-color="#000" flood-opacity=".55"/></filter>
+    <style>
+      .cn { font-family: "Microsoft YaHei UI", "Microsoft YaHei", sans-serif; }
+      .h1 { font-size: 30px; font-weight: 700; fill: #f7f8ff; letter-spacing: 1px; }
+      .h2 { font-size: 16px; font-weight: 700; fill: #eef1ff; }
+      .body { font-size: 13px; fill: #a6aec9; }
+      .tiny { font-size: 11px; fill: #77809e; }
+      .accentText { font-size: 13px; font-weight: 700; fill: #8deaff; }
+      .button { font-size: 13px; font-weight: 700; fill: #fff; }
+    </style>
+  </defs>
+  <rect width="1280" height="820" fill="url(#bg)"/>
+  <circle cx="1090" cy="90" r="190" fill="#8b5cf6" opacity=".09" filter="url(#glow)"/>
+  <circle cx="130" cy="760" r="190" fill="#22d3ee" opacity=".07" filter="url(#glow)"/>
+  <path d="M0 170C240 80 400 230 620 145S1040 20 1280 110" fill="none" stroke="#80eaff" stroke-width="1" opacity=".12"/>
+
+  <rect x="58" y="42" width="1164" height="736" rx="26" fill="#11162a" stroke="#2a3151" filter="url(#shadow)"/>
+  <rect x="58" y="42" width="1164" height="86" rx="26" fill="#151b34"/>
+  <path d="M58 102h1164v26H58z" fill="#151b34"/>
+  <rect x="91" y="68" width="36" height="36" rx="11" fill="url(#accent)"/>
+  <path d="M100 78h11l4 5h11v14h-26z" fill="#fff" opacity=".95"/>
+  <text x="146" y="83" class="cn h1">GRIDSHIFT</text>
+  <text x="147" y="105" class="cn tiny" fill="#9fa9c7">DESKTOP LAYOUT CONTROL</text>
+  <circle cx="1100" cy="84" r="5" fill="#62e7d2"/><text x="1115" y="89" class="cn body">系统运行中</text>
+  <circle cx="1183" cy="84" r="5" fill="#657092"/>
+
+  <rect x="91" y="155" width="1098" height="74" rx="16" fill="#171d35" stroke="#2d375a"/>
+  <text x="116" y="181" class="cn tiny">ACTIVE DISPLAY</text>
+  <text x="116" y="208" class="cn h2">当前主显示器</text>
+  <rect x="290" y="174" width="78" height="34" rx="9" fill="#202a4b" stroke="#4a5d91"/>
+  <text x="313" y="196" class="cn accentText">16:9</text>
+  <path d="M386 187h27" stroke="#3d496d"/>
+  <text x="438" y="181" class="cn tiny">RESOLUTION</text>
+  <text x="438" y="207" class="cn h2">1920 × 1080</text>
+  <path d="M625 168v48" stroke="#2d375a"/>
+  <circle cx="662" cy="191" r="8" fill="#5de2ce"/><text x="683" y="196" class="cn body">比例识别正常</text>
+  <text x="1000" y="196" class="cn tiny">LAST SYNC  21:42</text>
+
+  <text x="91" y="276" class="cn h2">布局工作区</text>
+  <text x="91" y="301" class="cn body">选择屏幕比例与样式槽位。每次恢复前都会自动保留撤回点。</text>
+  <rect x="938" y="263" width="251" height="38" rx="10" fill="#202744" stroke="#414c73"/>
+  <text x="960" y="287" class="cn body">管理比例</text><text x="1119" y="287" class="cn accentText">16:9  ▾</text>
+
+  <rect x="91" y="328" width="350" height="276" rx="16" fill="#151b32" stroke="#6d64c9" stroke-width="1.5"/>
+  <rect x="91" y="328" width="350" height="5" rx="3" fill="url(#accent)"/>
+  <text x="116" y="370" class="cn h2">样式 01</text>
+  <rect x="342" y="350" width="72" height="23" rx="11" fill="#213e4a"/><circle cx="355" cy="361" r="5" fill="#60e4cf"/><text x="367" y="366" class="cn tiny" fill="#79e9d5">已保存</text>
+  <rect x="116" y="395" width="300" height="145" rx="10" fill="#0b1020" stroke="#2c385d"/>
+  <rect x="131" y="411" width="40" height="34" rx="5" fill="#253a67"/><rect x="179" y="411" width="40" height="34" rx="5" fill="#253a67"/><rect x="227" y="411" width="40" height="34" rx="5" fill="#253a67"/>
+  <rect x="131" y="454" width="40" height="34" rx="5" fill="#253a67"/><rect x="179" y="454" width="40" height="34" rx="5" fill="#253a67"/>
+  <rect x="299" y="411" width="101" height="76" rx="7" fill="#18233f" stroke="#344d82"/>
+  <text x="316" y="445" class="cn tiny">桌面预览</text><text x="316" y="468" class="cn accentText">READY</text>
+  <text x="116" y="571" class="cn body">主力工作区 · 7 个图标</text>
+
+  <rect x="465" y="328" width="350" height="276" rx="16" fill="#151b32" stroke="#2d375a"/>
+  <text x="490" y="370" class="cn h2">样式 02</text>
+  <rect x="706" y="350" width="84" height="23" rx="11" fill="#22283f"/><text x="722" y="366" class="cn tiny">空白槽位</text>
+  <rect x="490" y="395" width="300" height="145" rx="10" fill="#0b1020" stroke="#2c385d"/>
+  <path d="M520 500h240M520 470h240M520 440h240M520 410h240M520 410v90M580 410v90M640 410v90M700 410v90M760 410v90" stroke="#1c2848" stroke-width="1"/>
+  <circle cx="640" cy="465" r="24" fill="#1b2543" stroke="#45598c"/><path d="M631 465h18M640 456v18" stroke="#86e8ff" stroke-width="2"/>
+  <text x="490" y="571" class="cn body">点击保存当前桌面排列</text>
+
+  <rect x="839" y="328" width="350" height="276" rx="16" fill="#151b32" stroke="#2d375a"/>
+  <text x="864" y="370" class="cn h2">样式 03</text>
+  <rect x="1080" y="350" width="84" height="23" rx="11" fill="#22283f"/><text x="1096" y="366" class="cn tiny">空白槽位</text>
+  <rect x="864" y="395" width="300" height="145" rx="10" fill="#0b1020" stroke="#2c385d"/>
+  <path d="M894 500h240M894 470h240M894 440h240M894 410h240M894 410v90M954 410v90M1014 410v90M1074 410v90M1134 410v90" stroke="#1c2848" stroke-width="1"/>
+  <circle cx="1014" cy="465" r="24" fill="#1b2543" stroke="#45598c"/><path d="M1005 465h18M1014 456v18" stroke="#d38bff" stroke-width="2"/>
+  <text x="864" y="571" class="cn body">点击保存当前桌面排列</text>
+
+  <rect x="91" y="635" width="1098" height="91" rx="15" fill="#151b32" stroke="#2d375a"/>
+  <rect x="115" y="659" width="165" height="42" rx="10" fill="url(#accent2)"/><text x="151" y="685" class="cn button">保存当前排列</text>
+  <rect x="298" y="659" width="142" height="42" rx="10" fill="#233456" stroke="#4c6aa4"/><text x="337" y="685" class="cn button">恢复布局</text>
+  <rect x="458" y="659" width="142" height="42" rx="10" fill="#202943" stroke="#3e4d73"/><text x="497" y="685" class="cn button">自动排版</text>
+  <rect x="618" y="659" width="142" height="42" rx="10" fill="#30243e" stroke="#905dba"/><text x="650" y="685" class="cn button">撤回上一步</text>
+  <path d="M812 659v42" stroke="#2d375a"/>
+  <rect x="844" y="672" width="18" height="18" rx="5" fill="#5f73d8"/><path d="M848 681l4 4 7-8" fill="none" stroke="#fff" stroke-width="2"/>
+  <text x="879" y="686" class="cn body">切换显示器时自动恢复</text>
+</svg>
