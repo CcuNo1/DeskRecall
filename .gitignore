@@ -10,4 +10,7 @@ artifacts/
 *.bundle
 *.local.json
 layouts.json
+wpf-layouts.json
+wpf-layouts.json.tmp
+*.lnk
 .env
