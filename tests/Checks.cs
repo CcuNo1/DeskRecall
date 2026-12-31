@@ -9,7 +9,7 @@ internal sealed class MemoryDesktop : IDesktop
 {
     public bool PushNeighbourOnce;
     public List<DesktopIcon> Items = Enumerable.Range(0, 23)
-        .Select(i => new DesktopIcon($"Demo {i}", 0, i < 18 ? 60 + 132 * (i / 9) : 2420, 55 + 144 * (i % 9))).ToList();
+        .Select(i => new DesktopIcon($"Demo {i}", 0, i < 18 ? 60 + 132 * (i / 9) : 2420, 55 + 144 * (i % 9), $"test:demo{i}")).ToList();
     public List<DesktopIcon> ReadItems() => [.. Items];
     public void MoveItems(List<DesktopIcon> before, List<DesktopIcon> moves)
     {
@@ -17,7 +17,7 @@ internal sealed class MemoryDesktop : IDesktop
         foreach (var move in moves)
         {
             int index = Items.FindIndex(i => i.Identity.Equals(move.Identity, StringComparison.OrdinalIgnoreCase));
-            Items[index] = move;
+            Items[index] = Items[index] with { X = move.X, Y = move.Y };
         }
         if (PushNeighbourOnce && moves.Count > 0)
         {
@@ -49,21 +49,24 @@ internal static class Checks
         Check(plan.Extras.Contains(Icon("extra", 0, 1)) && plan.Extras.Contains(Icon("extra2", 1, 1)) &&
               plan.Extras.Contains(Icon("unaffected", 2, 1)), "nearest spaces, stable unaffected extra, deleted gap");
         var simulated = new MemoryDesktop { Items = [.. current] };
-        foreach (var move in plan.Moves)
+        var phases = plan.Stages(current);
+        Check(phases.Select(s => s.Count).SequenceEqual([2, 2, 2]), "clear, restore, settle");
+        foreach (var move in phases.SelectMany(s => s))
         {
             if (simulated.Items.Any(i => i.X == move.X && i.Y == move.Y)) throw new Exception("occupied target");
             simulated.MoveItems(simulated.ReadItems(), [move]);
         }
-        Check(simulated.Items.Count == current.Count && plan.Moves.Count == 6 &&
-              RestorePlan.Build(profile, saved, simulated.Items, (100, 100)).Moves.Count == 0,
+        Check(simulated.Items.Count == current.Count &&
+              RestorePlan.Build(profile, saved, simulated.Items, (100, 100)).Stages(simulated.Items).All(s => s.Count == 0),
               "two cycles resolved without writing an occupied position, repeat is stable");
         var deleted = RestorePlan.Build(profile, saved, [saved[0], saved[1], Icon("new", 2, 0)], (100, 100));
         Check(deleted.Extras.Single() == Icon("new", 2, 1), "vacate missing icon's reserved space");
         var near = RestorePlan.Build(profile, [saved[0]], [Icon("A", 4, 2), new("new", 0, 12, 7)], (100, 100));
         Check(near.Extras.Single().X > 50 || near.Extras.Single().Y > 50, "near-grid collision");
-        var offsetSwap = RestorePlan.Build(profile, [saved[0]], [Icon("A", 0, 1), new("new", 0, 12, 7)], (100, 100));
-        Check(offsetSwap.Moves.Count == 3 && offsetSwap.Moves[0].Name == "new" &&
-              offsetSwap.Moves[1] == saved[0], "clear off-grid blocker before swapping");
+        List<DesktopIcon> offset = [Icon("A", 0, 1), new("new", 0, 12, 7)];
+        var swap = RestorePlan.Build(profile, [saved[0]], offset, (100, 100)).Stages(offset).SelectMany(s => s).ToList();
+        Check(swap.Count == 3 && swap[0].Name == "new" &&
+              swap[1] == saved[0], "clear off-grid blocker before swapping");
         var dual = new DisplayProfile("双屏扩展",
             [new("left", -300, 0, 300, 300, false, 96), new("right", 0, 0, 300, 300, true, 96)], "both");
         dual.WorkAreas["left"] = new(-300, 0, 0, 200);
@@ -74,6 +77,33 @@ internal static class Checks
             [Icon("A", 3, 0), Icon("extra", 2, 0), Icon("1", 0, 0), Icon("2", 0, 1),
              Icon("3", 1, 0), Icon("4", 1, 1), Icon("5", 2, 1)], (100, 100));
         Check(full.Extras.Contains(Icon("extra", 3, 0)), "overflow to second monitor when first is full");
+
+        var left = new DesktopIcon("工作台", 0, 10, 5, @"C:\Users\A\Desktop\工作台.lnk", @"C:\App.exe");
+        var right = left with { X = 110, ParsingName = @"C:\Users\Public\Desktop\工作台.lnk" };
+        var third = left with { ParsingName = @"C:\Users\A\Desktop\工作台.url" };
+        var reordered = new MemoryDesktop { Items = [third, right with { X = 210 }, left with { X = 110 }] };
+        var sameName = RestorePlan.Build(profile, [left, right], reordered.Items, (100, 100));
+        var stages = sameName.Stages(reordered.Items);
+        int reads = 0;
+        var actual = sameName.Execute(reordered, reordered.ReadItems(), stages, () =>
+        {
+            reordered.Items.Reverse();
+            reads++;
+            return reordered.ReadItems();
+        });
+        Check(reads >= 2 && actual.Contains(left) && actual.Contains(right) && actual.Contains(sameName.Extras.Single()),
+            "same names and link targets, distinct paths, changing enumeration order");
+        var stuck = new MemoryDesktop { Items = [third, right with { X = 210 }, left with { X = 110 }] };
+        var start = stuck.ReadItems();
+        int refused = 0;
+        sameName.Execute(stuck, start, stages, () =>
+        {
+            if (stuck.Items[1] != start[1] || stuck.Items[2] != start[2]) throw new Exception("premature move");
+            stuck.Items = [.. start];
+            refused++;
+            return stuck.ReadItems();
+        });
+        Check(refused == 2, "unverified clearance stops original moves after one retry");
     }
     private static void CheckNewSlot(MainWindow window, LayoutStore store, string key)
     {
@@ -107,6 +137,33 @@ internal static class Checks
         Prompt("布局 6", "空白布局", false);
         Click(window.SaveButton);
         Check(store.Get(key).Slots.Last().Name == "空白布局", "preserve explicit name on first save");
+    }
+
+    private static void CheckLegacy(MainWindow window, LayoutStore store, string key, MemoryDesktop desktop)
+    {
+        var before = desktop.ReadItems();
+        var group = store.Get(key);
+        var legacy = new Slot("旧布局", [new("C", 0, 10, 5), new("C", 1, 110, 5)], DateTime.Now);
+        group.Slots.Add(legacy);
+        group.Selected = group.Slots.Count - 1;
+        window.RefreshDisplay(true);
+        Check(window.RestoreLabel.Text == "另存当前桌面", "legacy warning instead of restore");
+        foreach (bool save in new[] { false, true })
+        {
+            window.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, new Action(() =>
+            {
+                var dialog = window.OwnedWindows.OfType<PanelDialog>().Single();
+                dialog.Input.Text = "测试新版";
+                if (save) Click(dialog.Accept);
+                else dialog.Close();
+            }));
+            Click(window.RestoreButton);
+            Check(desktop.Items.SequenceEqual(before) && store.Get(key).Slots.Contains(legacy)
+                && store.Get(key).Slots.Last().NeedsResave != save, $"legacy save={save} preserves desktop and old slot");
+        }
+        var snapshot = new LayoutStore(store.DirectoryPath).Get(key).Slots.Last();
+        Check(snapshot.Name == "测试新版" && snapshot.Items!.Select(i => i.Identity).SequenceEqual(before.Select(i => i.Identity)),
+            "saved fresh snapshot by stable identifier");
     }
     private static void Render(FrameworkElement root, int w, int h, string name)
     {
@@ -144,6 +201,7 @@ internal static class Checks
         void Compare(string label, Slot slot)
         {
             if (slot.Items == null) return;
+            if (slot.NeedsResave) { Console.WriteLine($"{label}: legacy, resave required"); return; }
             int missing = 0, moved = 0;
             foreach (var point in slot.Items)
             {
@@ -155,15 +213,14 @@ internal static class Checks
         for (int i = 0; i < saved.Slots.Count; i++) Compare($"Slot {i + 1}", saved.Slots[i]);
         foreach (var entry in saved.History) Compare($"{entry.Saved:HH:mm:ss} {entry.Name}", entry);
         var spacing = service.Spacing();
-        foreach (var slot in saved.Slots.Where(s => s.Items != null && s.Saved != null))
+        foreach (var slot in saved.Slots.Where(s => s.Items != null && s.Saved != null && !s.NeedsResave))
         {
-            foreach (var entry in saved.History.Where(h => h.Name == "恢复前" && h.Items != null))
+            foreach (var entry in saved.History.Where(h => h.Name == "恢复前" && h.Items != null && !h.NeedsResave))
             {
                 var replay = new MemoryDesktop { Items = entry.Items!.ToList() };
                 var restore = RestorePlan.Build(profile, slot.Items!, replay.Items, spacing);
-                replay.MoveItems(replay.ReadItems(), restore.Moves);
-                Check(restore.Originals.All(i => replay.Items.Contains(i))
-                    && restore.Extras.All(i => replay.Items.Contains(i)),
+                restore.Execute(replay, replay.ReadItems(), restore.Stages(replay.Items), replay.ReadItems);
+                Check(DesktopGrid.Moved([.. restore.Originals, .. restore.Extras], replay.Items) == 0,
                     $"history simulation {entry.Saved:HH:mm:ss}: originals={restore.Originals.Count}, extras={restore.Extras.Count}, relocated={DesktopGrid.Moved(restore.Extras, entry.Items!)}");
             }
         }
@@ -174,10 +231,14 @@ internal static class Checks
         try
         {
             var group = new LayoutGroup();
-            group.Slots[0] = new("Snapshot", icons, DateTime.Now);
+            var detailed = icons.ConvertAll(IconLayoutService.WithMetadata);
+            Check(detailed.All(i => !string.IsNullOrWhiteSpace(i.ParsingName) && !string.IsNullOrWhiteSpace(i.Name)
+                && i.Kind != null), "complete Shell identifiers and metadata");
+            Console.WriteLine($"One-character names={icons.Count(i => i.Name.Length == 1)}, shortcuts={icons.Count(i => i.IsShortcut)}, targets={detailed.Count(i => i.ShortcutTarget != null)}");
+            group.Slots[0] = new("Snapshot", detailed, DateTime.Now);
             new LayoutStore(dir).Save(profile.Key, group, true);
             var reloaded = new LayoutStore(dir).Get(profile.Key).Slots[0].Items;
-            Check(reloaded != null && icons.SequenceEqual(reloaded), "live snapshot round trip");
+            Check(reloaded != null && detailed.SequenceEqual(reloaded), "live snapshot round trip");
         }
         finally { Directory.Delete(dir, true); }
     }
@@ -186,6 +247,7 @@ internal static class Checks
     private static void Main(string[] args)
     {
         CheckConflicts();
+        if (args.Contains("--probe")) { DesktopProbe.Run(); return; }
         if (args.Contains("--snapshot")) CheckLiveSnapshot();
         if (args.Contains("--display"))
         {
@@ -229,8 +291,8 @@ internal static class Checks
             Check(window.Map.Children.Count == 23 && window.RestoreButton.IsEnabled, "save and preview");
             var initial = desktop.ReadItems();
             desktop.Items[0] = initial[0] with { X = 852 };
-            desktop.Items.Add(initial[0] with { Name = "New" });
-            desktop.Items.Add(new("Still", 0, 1116, 55));
+            desktop.Items.Add(initial[0] with { Name = "New", ParsingName = "test:new" });
+            desktop.Items.Add(new("Still", 0, 1116, 55, "test:still"));
             var withExtras = desktop.ReadItems();
             desktop.PushNeighbourOnce = true;
             Click(window.RestoreButton);
@@ -316,11 +378,22 @@ internal static class Checks
             store.Preferences(true, true, false);
             var preferencesAfterRestart = new LayoutStore(folderName);
             Check(preferencesAfterRestart.Pulse && preferencesAfterRestart.CloseToTray && !preferencesAfterRestart.Ask, "saved preferences");
-            for (int i = 0; i < 11; i++) Click(window.RestoreButton);
+            for (int i = 0; i < 11; i++)
+            {
+                desktop.Items[0] = initial[0] with { X = 320 };
+                Click(window.RestoreButton);
+            }
+            var lastHistory = store.Get(profile.Key).History[0];
+            Click(window.RestoreButton);
+            Check(store.Get(profile.Key).History[0] == lastHistory, "no-op restore preserves undo");
             var reloaded = new LayoutStore(folderName).Get(profile.Key);
             Check(reloaded.Slots[0].Items?.Count == 23 && reloaded.History.Count == 10, "persistence and history cap");
             Check(new LayoutGroup { Slots = [new("布局 2")] }.NextName() == "布局 3", "skip occupied default after deletion");
-            if (args.Contains("--dialogs")) CheckNewSlot(window, store, profile.Key);
+            if (args.Contains("--dialogs"))
+            {
+                CheckNewSlot(window, store, profile.Key);
+                CheckLegacy(window, store, profile.Key, desktop);
+            }
             window.Close();
         }
         finally { Directory.Delete(folderName, true); }

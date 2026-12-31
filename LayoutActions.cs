@@ -57,7 +57,7 @@ public partial class MainWindow
         var owner = group;
         if (Current.Items != null && !Confirm($"覆盖「{Current.Name}」？原布局会保留在历史记录中。", "覆盖存档")) return;
         if (owner != group || RefreshDisplay()) return;
-        var items = Snapshot();
+        var items = Snapshot().ConvertAll(IconLayoutService.WithMetadata);
         Change(g =>
         {
             Keep(g, Current, "覆盖前");
@@ -76,36 +76,59 @@ public partial class MainWindow
     {
         if (!Live) return;
         var owner = group;
+        if (slot.NeedsResave)
+        {
+            var dialog = new PanelDialog("另存当前桌面",
+                "旧存档缺少完整路径，无法可靠恢复。请先把图标摆好，再为当前桌面输入新布局名称。旧存档会保留。", "另存为新布局") { Owner = this };
+            dialog.EditName(group.NextName());
+            if (dialog.ShowDialog() != true || owner != group || RefreshDisplay()) return;
+            var snapshot = Snapshot().ConvertAll(IconLayoutService.WithMetadata);
+            Change(g =>
+            {
+                g.Slots.Add(new(dialog.Input.Text.Trim(), snapshot, DateTime.Now));
+                g.Selected = g.Slots.Count - 1;
+            });
+            Status.Text = $"已另存至「{Current.Name}」，原存档已保留";
+            return;
+        }
         if (slot.Saved == null && !Confirm("旧版存档未记录完整屏幕配置。确认原分辨率和缩放与当前一致，并恢复？")) return;
         if (group != owner || RefreshDisplay()) return;
         var items = slot.Items!;
         var before = Snapshot();
         var spacing = desktop.Spacing();
         var plan = RestorePlan.Build(profile, items, before, spacing);
-        Change(g => Keep(g, new("", before), reason));
-        desktop.MoveItems(before, plan.Moves);
-        var after = Snapshot();
-        var targets = plan.Originals.Concat(plan.Extras).ToList();
-        if (DesktopGrid.Moved(targets, after) > 0 &&
-            after.Select(i => i.Identity).ToHashSet(StringComparer.OrdinalIgnoreCase)
-                .SetEquals(before.Select(i => i.Identity)))
+        var stages = plan.Stages(before);
+        var after = before;
+        if (stages.Any(stage => stage.Count != 0))
         {
-            // Explorer may have pushed a neighbour away while snapping to the grid.
-            // Retry once with fresh coordinates and the same fixed destinations.
-            var retry = RestorePlan.Build(profile, targets, after, spacing);
-            desktop.MoveItems(after, retry.Moves);
-            after = Snapshot();
+            Change(g => Keep(g, new("", before), reason));
+            try
+            {
+                after = plan.Execute(desktop, before, stages, Snapshot);
+            }
+            catch (Exception ex)
+            {
+                Status.Text = "恢复已停止，可按 Ctrl + Z 撤回";
+                Notice("恢复已停止", ex.Message + "\n\n已保留操作前的桌面记录，可按 Ctrl + Z 撤回。");
+                return;
+            }
         }
         var actual = after.ToDictionary(i => i.Identity, StringComparer.OrdinalIgnoreCase);
         bool InPlace(DesktopIcon i) => actual.TryGetValue(i.Identity, out var now) && now.X == i.X && now.Y == i.Y;
         int aligned = plan.Originals.Count(InPlace);
         int extrasMoved = DesktopGrid.Moved(plan.Extras, before);
-        int failed = targets.Count - targets.Count(InPlace);
+        var failed = plan.Originals.Concat(plan.Extras).Where(i => !InPlace(i)).ToList();
         Status.Text = $"原图标归位 {aligned}/{plan.Originals.Count}，缺失 {plan.Missing}，新增图标移位 {extrasMoved}";
-        if (failed > 0)
+        if (failed.Count > 0)
         {
-            Status.Text = $"仍有 {failed} 个图标未到位。可按 Ctrl + Z 撤回";
-            Notice("部分图标未到位", $"原图标归位 {aligned}/{plan.Originals.Count}。请检查桌面「查看」中的自动排列和网格对齐设置。");
+            Status.Text = $"仍有 {failed.Count} 个图标未到位。可按 Ctrl + Z 撤回";
+            string Detail(DesktopIcon i)
+            {
+                var pos = actual[i.Identity];
+                return $"{i.FileName}   ({pos.X}, {pos.Y}) → ({i.X}, {i.Y})";
+            }
+            Notice("部分图标未到位", $"原图标归位 {aligned}/{plan.Originals.Count}。请检查 Windows 桌面的自动排列和网格对齐设置。\n\n实际位置 → 目标位置\n" +
+                string.Join("\n", failed.Select(Detail)));
         }
     }
 
@@ -115,15 +138,15 @@ public partial class MainWindow
         var entry = group.History.FirstOrDefault(IsDesktopAction);
         if (entry != null) Apply(entry, "撤回前");
     });
-    private static bool IsDesktopAction(Slot s) => s.Name is "恢复前" or "整理前" or "撤回前";
+    private static bool IsDesktopAction(Slot s) => !s.NeedsResave && s.Name is ("恢复前" or "整理前" or "撤回前");
     private void History(object sender, RoutedEventArgs e)
     {
         var menu = Menu();
         var owner = group;
         foreach (var entry in group.History)
-            Add(menu, $"{entry.Saved:MM-dd HH:mm:ss}    {entry.Name}  ·  {entry.Items!.Count} 个图标", () =>
+            Add(menu, $"{entry.Saved:MM-dd HH:mm:ss}    {entry.Name}  ·  {entry.Items!.Count} 个图标{(entry.NeedsResave ? " · 旧版" : "")}", () =>
             {
-                if (owner == group && Confirm("将这份记录恢复到当前桌面？") && owner == group) Apply(entry, "恢复前");
+                if (owner == group && (entry.NeedsResave || Confirm("将这份记录恢复到当前桌面？")) && owner == group) Apply(entry, "恢复前");
             });
         Popup(menu, HistoryButton);
     }
@@ -204,7 +227,7 @@ public partial class MainWindow
     {
         var menu = Menu();
         Add(menu, "打开布局助手", ShowWindow);
-        Add(menu, "恢复当前布局", () => { if (!Live || RefreshDisplay()) return; ShowWindow(); RestoreLayout(this, new()); }, Live && Current.Items != null);
+        Add(menu, Current.NeedsResave ? "另存当前桌面…" : "恢复当前布局", () => { if (!Live || RefreshDisplay()) return; ShowWindow(); RestoreLayout(this, new()); }, Live && Current.Items != null);
         Add(menu, "自动整理…", () => { ShowWindow(); ArrangeDesktop(); }, Live);
         Add(menu, "撤回上一步", () => { ShowWindow(); Undo(this, new()); }, UndoButton.IsEnabled);
         Add(menu, "切屏时询问恢复" + (store.Ask ? " ✓" : ""), () => ToggleAsk(this, new()));

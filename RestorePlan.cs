@@ -3,8 +3,9 @@ namespace DesktopLayoutAssistant;
 // Targets are final positions. Moves may also contain a temporary parking move
 // when two or more icons are occupying each other's targets.
 internal sealed record RestorePlan(List<DesktopIcon> Originals, List<DesktopIcon> Extras,
-    List<DesktopIcon> Moves, int Missing)
+    int Missing, (int Width, int Height) Spacing)
 {
+    private List<Cell> SpareCells { get; init; } = [];
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
     private readonly record struct Cell(int X, int Y);
     private static Cell At(DesktopIcon icon) => new(icon.X, icon.Y);
@@ -14,9 +15,13 @@ internal sealed record RestorePlan(List<DesktopIcon> Originals, List<DesktopIcon
     {
         var (dx, dy) = spacing;
         if (dx < 16 || dy < 16) throw new InvalidOperationException("无法读取桌面图标间距，未移动图标。");
+        if (saved.Any(i => i.ParsingName == null) && current.Any(i => i.ParsingName != null))
+            throw new InvalidOperationException("旧存档缺少完整图标标识，请先重新保存布局。");
         var positions = current.ToDictionary(i => i.Identity, At, Names);
         var known = saved.Select(i => i.Identity).ToHashSet(Names);
         var originals = saved.Where(i => positions.ContainsKey(i.Identity)).ToList();
+        if (originals.Count == 0)
+            throw new InvalidOperationException("没有匹配到存档中的图标，已保留当前桌面。");
         var reserved = originals.Select(At).ToHashSet();
         var gaps = saved.Where(i => !positions.ContainsKey(i.Identity)).Select(At).ToList();
         if (reserved.Count != originals.Count || known.Count != saved.Count)
@@ -83,43 +88,86 @@ internal sealed record RestorePlan(List<DesktopIcon> Originals, List<DesktopIcon
             extras.Add(extra with { X = dest.X, Y = dest.Y });
         }
 
-        var moves = new List<DesktopIcon>();
-        var pending = extras.Concat(originals).Where(i => positions[i.Identity] != At(i)).ToList();
+        return new(originals, extras, saved.Count - originals.Count, spacing) { SpareCells = free };
+    }
+
+    // Preflight all three phases. Every destination is fixed across retries.
+    public List<List<DesktopIcon>> Stages(List<DesktopIcon> current)
+    {
+        var positions = current.ToDictionary(i => i.Identity, At, Names);
         var occupied = positions.Values.CountBy(p => p).ToDictionary();
-        // An extra a couple of pixels off the grid can still block a saved
-        // position. Clear it before putting the original icon back.
-        var blockers = displaced.ToDictionary(i => i.Identity, At, Names);
-        void Place(DesktopIcon icon)
+        bool Empty(Cell p) => !occupied.Keys.Any(q =>
+            Math.Abs((long)p.X - q.X) * 2 < Spacing.Width && Math.Abs((long)p.Y - q.Y) * 2 < Spacing.Height);
+        Cell Spare()
         {
-            blockers.Remove(icon.Identity);
+            foreach (var p in SpareCells)
+                if (Empty(p)) return p;
+            throw new InvalidOperationException("桌面没有足够的临时空位。请先腾出空间，再恢复布局。");
+        }
+
+        void Place(List<DesktopIcon> moves, DesktopIcon icon)
+        {
             var old = positions[icon.Identity];
             if (--occupied[old] == 0) occupied.Remove(old);
             positions[icon.Identity] = At(icon);
-            occupied[At(icon)] = occupied.GetValueOrDefault(At(icon)) + 1;
+            occupied.Add(At(icon), 1);
             moves.Add(icon);
         }
 
-        while (pending.Count != 0)
+        var clear = new List<DesktopIcon>();
+        foreach (var extra in Extras)
         {
-            int ready = pending.FindIndex(i => !occupied.ContainsKey(At(i)) &&
-                !blockers.Values.Any(p => Close(p, At(i))));
-            if (ready < 0)
+            var p = positions[extra.Identity];
+            if (!Originals.Any(i => Math.Abs((long)i.X - p.X) * 2 < Spacing.Width &&
+                                    Math.Abs((long)i.Y - p.Y) * 2 < Spacing.Height)) continue;
+            var dest = Empty(At(extra)) ? At(extra) : Spare();
+            Place(clear, extra with { X = dest.X, Y = dest.Y });
+        }
+
+        List<DesktopIcon> Order(List<DesktopIcon> targets)
+        {
+            var moves = new List<DesktopIcon>();
+            var pending = targets.Where(i => positions[i.Identity] != At(i)).ToList();
+            while (pending.Count > 0)
             {
-                var first = pending.FirstOrDefault(i => blockers.ContainsKey(i.Identity)) ?? pending[0];
-                var spare = free.FirstOrDefault(p => !occupied.Keys.Any(q => Close(p, q)), new Cell(-1, -1));
-                if (spare.X >= 0)
+                int ready = pending.FindIndex(i => !occupied.ContainsKey(At(i)));
+                if (ready < 0)
                 {
-                    Place(first with { X = spare.X, Y = spare.Y });
+                    var temp = Spare();
+                    Place(moves, pending[0] with { X = temp.X, Y = temp.Y });
                     continue;
                 }
-                // A completely full desktop has no staging cell. Windows may
-                // allow temporary overlap. The caller verifies the final state.
-                ready = 0;
+                Place(moves, pending[ready]);
+                pending.RemoveAt(ready);
             }
-            Place(pending[ready]);
-            pending.RemoveAt(ready);
+            return moves;
         }
-        return new(originals, extras, moves, saved.Count - originals.Count);
+        return [clear, Order(Originals), Order(Extras)];
+    }
+
+    public List<DesktopIcon> Execute(IDesktop desktop, List<DesktopIcon> before,
+        List<List<DesktopIcon>> stages, Func<List<DesktopIcon>> snapshot)
+    {
+        var actual = before;
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            var expected = actual.ToDictionary(i => i.Identity, At, Names);
+            if (attempt != 0) stages = Stages(actual);
+            foreach (var stage in stages)
+            {
+                if (stage.Count == 0) continue;
+                desktop.MoveItems(actual, stage);
+                foreach (var move in stage) expected[move.Identity] = At(move);
+                actual = snapshot();
+                if (actual.Count != expected.Count || !actual.Select(i => i.Identity).ToHashSet(Names).SetEquals(expected.Keys))
+                    throw new InvalidOperationException("恢复期间桌面项目发生了变化，请检查新增或删除的文件。");
+                // Never start the next phase on the assumption that Explorer
+                // accepted the moves. Replan once from the actual coordinates.
+                if (actual.Any(i => At(i) != expected[i.Identity])) break;
+            }
+            if (actual.All(i => At(i) == expected[i.Identity])) break;
+        }
+        return actual;
     }
 
     private static long Distance(Cell a, Cell b)

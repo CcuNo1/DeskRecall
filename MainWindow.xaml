@@ -121,7 +121,7 @@
     <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE74E;" Margin="0,4,14,0"/><TextBlock Text="保存当前布局"/></StackPanel>
    </Button>
    <Button x:Name="RestoreButton"  Style="{StaticResource Action}" Background="{StaticResource Paint}" BorderBrush="#FF5740" Click="RestoreLayout">
-    <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE777;" Margin="0,4,14,0"/><TextBlock Text="恢复布局"/></StackPanel>
+    <StackPanel Orientation="Horizontal"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE777;" Margin="0,4,14,0"/><TextBlock x:Name="RestoreLabel" Text="恢复布局"/></StackPanel>
    </Button>
 
      </StackPanel>

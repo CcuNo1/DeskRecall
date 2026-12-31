@@ -5,6 +5,8 @@ namespace DesktopLayoutAssistant;
 
 internal record Slot(string Name, List<DesktopIcon>? Items = null, DateTime? Saved = null)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool NeedsResave => Items?.Any(i => string.IsNullOrWhiteSpace(i.ParsingName)) == true;
     public bool IsPlaceholder { get; init; } = Name == "空白布局" && Items == null;
 }
 internal sealed class LayoutGroup

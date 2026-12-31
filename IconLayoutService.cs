@@ -1,4 +1,4 @@
-using System.ComponentModel;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text.Json.Serialization;
 
@@ -11,180 +11,198 @@ internal interface IDesktop
     (int Width, int Height) Spacing();
 }
 
-internal sealed record DesktopIcon(string Name, int DuplicateIndex, int X, int Y)
+internal sealed record DesktopIcon(string Name, int DuplicateIndex, int X, int Y,
+    string? ParsingName = null, string? ShortcutTarget = null)
 {
-    [JsonIgnore]
-    public string Identity => $"{Name}\0{DuplicateIndex}";
+    // A parsing name is an absolute file path or a Shell namespace identifier.
+    // Legacy display names are for preview only. Never match them to a live path.
+    [JsonIgnore] public string Identity => ParsingName ?? $"{Name}\0{DuplicateIndex}";
+    [JsonIgnore] public string FileName => ParsingName != null && Path.IsPathFullyQualified(ParsingName)
+        ? Path.GetFileName(ParsingName) : Name;
+    [JsonIgnore] public bool IsShortcut => ParsingName?.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) == true;
+    public string? Kind { get; init; }
 }
 
 internal sealed class IconLayoutService : IDesktop
 {
-    private const uint ProcessVmOperation = 0x0008;
-    private const uint ProcessVmRead = 0x0010;
-    private const uint ProcessVmWrite = 0x0020;
-    private const uint ProcessQueryInformation = 0x0400;
-    private const uint MemCommit = 0x1000;
-    private const uint MemReserve = 0x2000;
-    private const uint MemRelease = 0x8000;
-    private const uint PageReadWrite = 0x04;
-    private const int LvmFirst = 0x1000;
-    private const int LvmGetItemCount = LvmFirst + 4;
-    private const int LvmGetItemPosition = LvmFirst + 16;
-    private const int LvmSetItemPosition32 = LvmFirst + 49;
-    private const int LvmGetItemTextW = LvmFirst + 115;
-    private const int LvifText = 0x0001;
-
     public List<DesktopIcon> ReadItems()
     {
-        var view = FindDesktopView();
-        var process = OpenListViewProcess(view);
-        try
-        {
-            var count = (int)SendMessage(view, LvmGetItemCount, IntPtr.Zero, IntPtr.Zero);
-            var buffer = VirtualAllocEx(process, IntPtr.Zero, (UIntPtr)4096, MemCommit | MemReserve, PageReadWrite);
-            if (buffer == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
-            try
-            {
-                var output = new List<DesktopIcon>(count);
-                var nameCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-                for (var i = 0; i < count; i++)
-                {
-                    var name = ReadName(view, process, buffer, i);
-                    if (string.IsNullOrWhiteSpace(name)) throw new InvalidOperationException("部分图标无法读取，已停止操作。");
-                    var occurrence = nameCounts.GetValueOrDefault(name);
-                    nameCounts[name] = occurrence + 1;
-                    if (SendMessage(view, LvmGetItemPosition, (IntPtr)i, buffer) == 0 ||
-                        !ReadProcessMemory(process, buffer, out NativePoint point, Marshal.SizeOf<NativePoint>(), out _))
-                        throw new InvalidOperationException("无法读取图标位置，请重试。");
-                    output.Add(new DesktopIcon(name, occurrence, point.X, point.Y));
-                }
-                return output;
-            }
-            finally { VirtualFreeEx(process, buffer, UIntPtr.Zero, MemRelease); }
-        }
-        finally { CloseHandle(process); }
+        using var view = new DesktopView();
+        return view.Read();
     }
 
     public void MoveItems(List<DesktopIcon> before, List<DesktopIcon> moves)
     {
         if (moves.Count == 0) return;
-        var current = ReadItems();
-        if (!current.SequenceEqual(before))
+        using var view = new DesktopView();
+        var current = view.Read();
+        if (current.Count != before.Count || DesktopGrid.Moved(before, current) != 0 ||
+            !current.Select(i => i.Identity).ToHashSet(StringComparer.OrdinalIgnoreCase)
+                .SetEquals(before.Select(i => i.Identity)))
             throw new InvalidOperationException("桌面在准备过程中发生变化，请重新操作。");
-        var indexes = current.Select((item, index) => (item, index))
-            .ToDictionary(pair => pair.item.Identity, pair => pair.index, StringComparer.OrdinalIgnoreCase);
-        foreach (var item in moves)
-        {
-            int index = indexes[item.Identity];
-            if (current[index].X == item.X && current[index].Y == item.Y) continue;
-            SetPosition(index, item.X, item.Y);
-            current[index] = item;
-        }
+        foreach (var move in moves) view.Move(move);
     }
 
     public (int Width, int Height) Spacing()
     {
-        int size = (int)SendMessage(FindDesktopView(), LvmFirst + 51, 0, 0);
-        return (size & 0xffff, (size >> 16) & 0xffff);
+        using var view = new DesktopView();
+        return view.Spacing();
     }
 
-    private static void SetPosition(int index, int x, int y)
+    public static DesktopIcon WithMetadata(DesktopIcon icon)
     {
-        var view = FindDesktopView();
-        var process = OpenListViewProcess(view);
-        var remotePoint = VirtualAllocEx(process, IntPtr.Zero, (UIntPtr)Marshal.SizeOf<NativePoint>(), MemCommit | MemReserve, PageReadWrite);
-        if (remotePoint == IntPtr.Zero)
-        {
-            CloseHandle(process);
-            throw new Win32Exception(Marshal.GetLastWin32Error());
-        }
+        if (icon.ParsingName is not string path) return icon;
+        if (!Path.IsPathFullyQualified(path)) return icon with { Kind = "Shell" };
+        if (Directory.Exists(path)) return icon with { Kind = "Folder" };
+        if (!icon.IsShortcut) return icon with { Kind = "File" };
+        return icon with { Kind = "Shortcut", ShortcutTarget = DesktopView.ReadShortcut(path) };
+    }
+}
+
+// Use Shell items for both identification and movement. PIDLs are owned by this
+// view for one operation only. Explorer can reorder its indexes at any time.
+internal sealed class DesktopView : IDisposable
+{
+    private readonly IFolderView view;
+    private readonly Dictionary<string, nint> items = new(StringComparer.OrdinalIgnoreCase);
+
+    public DesktopView()
+    {
+        var windows = (IShellWindows)Activator.CreateInstance(Type.GetTypeFromCLSID(
+            new Guid("9BA05972-F6A8-11CF-A442-00A0C90A8F39"), true)!)!;
+        object desktop = 0, empty = null!;
         try
         {
-            var point = new NativePoint { X = x, Y = y };
-            if (!WriteProcessMemory(process, remotePoint, ref point, Marshal.SizeOf<NativePoint>(), out _))
-                throw new Win32Exception(Marshal.GetLastWin32Error());
-            SendMessage(view, LvmSetItemPosition32, (IntPtr)index, remotePoint);
-        }
-        finally
-        {
-            VirtualFreeEx(process, remotePoint, UIntPtr.Zero, MemRelease);
-            CloseHandle(process);
-        }
-    }
-
-    private static string ReadName(IntPtr view, IntPtr process, IntPtr remoteBuffer, int index)
-    {
-        var textBuffer = IntPtr.Add(remoteBuffer, 2048);
-        var item = new NativeListViewItem { Mask = LvifText, Item = index, Text = textBuffer, TextMax = 256 };
-        var itemAddress = remoteBuffer;
-        if (!WriteProcessMemory(process, itemAddress, ref item, Marshal.SizeOf<NativeListViewItem>(), out _)) return string.Empty;
-        SendMessage(view, LvmGetItemTextW, (IntPtr)index, itemAddress);
-        var chars = new char[256];
-        if (!ReadProcessMemory(process, textBuffer, chars, chars.Length * sizeof(char), out _)) return string.Empty;
-        var end = Array.IndexOf(chars, '\0');
-        return new string(chars, 0, end < 0 ? chars.Length : end);
-    }
-
-    private static IntPtr FindDesktopView()
-    {
-        var progman = FindWindow("Progman", null);
-        var view = FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null);
-        if (view == IntPtr.Zero)
-        {
-            EnumWindows((top, _) =>
+            var dispatch = windows.FindWindowSW(ref desktop, ref empty, 8, out _, 1)
+                ?? throw new InvalidOperationException("找不到 Windows 桌面。请等待资源管理器加载后重试。");
+            try
             {
-                var candidate = FindWindowEx(top, IntPtr.Zero, "SHELLDLL_DefView", null);
-                if (candidate == IntPtr.Zero) return true;
-                view = candidate;
-                return false;
-            }, IntPtr.Zero);
+                Guid service = new("4C96BE40-915C-11CF-99D3-00AA004AE837"), iid = typeof(IShellBrowser).GUID;
+                ((IServiceProvider)dispatch).QueryService(ref service, ref iid, out var browser);
+                try
+                {
+                    browser.QueryActiveShellView(out var shellView);
+                    view = (IFolderView)shellView;
+                }
+                finally { Marshal.ReleaseComObject(browser); }
+            }
+            finally { Marshal.ReleaseComObject(dispatch); }
         }
-        var list = FindWindowEx(view, IntPtr.Zero, "SysListView32", "FolderView");
-        if (list == IntPtr.Zero) throw new InvalidOperationException("找不到桌面图标列表。请确认 Windows 桌面已加载后重试。");
-        return list;
+        finally { Marshal.ReleaseComObject(windows); }
     }
 
-    private static IntPtr OpenListViewProcess(IntPtr view)
+    public List<DesktopIcon> Read()
     {
-        GetWindowThreadProcessId(view, out var processId);
-        var handle = OpenProcess(ProcessVmOperation | ProcessVmRead | ProcessVmWrite | ProcessQueryInformation, false, processId);
-        if (handle == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "无法访问 Explorer 桌面图标列表。");
-        return handle;
+        view.ItemCount(2, out var count); // SVGIO_ALLVIEW
+        var result = new List<DesktopIcon>(count);
+        for (int index = 0; index < count; index++)
+        {
+            view.Item(index, out var pidl);
+            if (pidl == 0) throw new InvalidOperationException("桌面项目读取失败，请重试。");
+            try
+            {
+                // The desktop is the namespace root, so its child PIDLs are absolute.
+                SHGetNameFromIDList(pidl, 0x80028000, out string path); // SIGDN_DESKTOPABSOLUTEPARSING
+                SHGetNameFromIDList(pidl, 0, out string name);
+                view.GetItemPosition(pidl, out var p);
+                if (string.IsNullOrWhiteSpace(path) || !items.TryAdd(path, pidl))
+                    throw new InvalidOperationException("无法区分桌面项目，已停止操作。");
+                pidl = 0;
+                result.Add(new(name, 0, p.X, p.Y, path));
+            }
+            finally { Marshal.FreeCoTaskMem(pidl); }
+        }
+        return result;
     }
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct NativeListViewItem
+    public (int, int) Spacing()
     {
-        public uint Mask;
-        public int Item;
-        public int SubItem;
-        public uint State;
-        public uint StateMask;
-        public IntPtr Text;
-        public int TextMax;
-        public int Image;
-        public IntPtr Param;
-        public int Indent;
-        public int GroupId;
-        public uint Columns;
-        public IntPtr ColumnData;
+        view.GetSpacing(out var spacing);
+        return (spacing.X, spacing.Y);
+    }
+
+    public bool AutoArrange => view.GetAutoArrange() == 0;
+
+    public void Move(DesktopIcon item)
+    {
+        var pidl = items[item.Identity];
+        var point = new Point { X = item.X, Y = item.Y };
+        view.SelectAndPositionItems(1, ref pidl, ref point, 0x80); // SVSI_POSITIONITEM
+    }
+
+    public void Dispose()
+    {
+        foreach (var pidl in items.Values) Marshal.FreeCoTaskMem(pidl);
+        items.Clear();
+        Marshal.ReleaseComObject(view);
+    }
+
+    // Only when saving. Do not resolve, launch or update a shortcut.
+    public static string? ReadShortcut(string path)
+    {
+        try
+        {
+            if ((File.GetAttributes(path) & FileAttributes.Offline) != 0) return null;
+            var link = (IShellLink)Activator.CreateInstance(Type.GetTypeFromCLSID(
+                new Guid("00021401-0000-0000-C000-000000000046"), true)!)!;
+            try
+            {
+                ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Load(path, 0);
+                var buffer = new System.Text.StringBuilder(32768);
+                link.GetPath(buffer, buffer.Capacity, 0, 4);
+                return buffer.Length == 0 ? null : buffer.ToString();
+            }
+            finally { Marshal.ReleaseComObject(link); }
+        }
+        catch (Exception e) when (e is COMException or IOException or UnauthorizedAccessException) { return null; }
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct NativePoint { public int X; public int Y; }
+    private struct Point { public int X, Y; }
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string? className, string? windowName);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr childAfter, string? className, string? windowName);
-    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr data);
-    private delegate bool EnumWindowsProc(IntPtr window, IntPtr data);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
-    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr OpenProcess(uint access, bool inherit, uint processId);
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr VirtualAllocEx(IntPtr process, IntPtr address, UIntPtr size, uint allocationType, uint protection);
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool VirtualFreeEx(IntPtr process, IntPtr address, UIntPtr size, uint freeType);
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool ReadProcessMemory(IntPtr process, IntPtr address, out NativePoint buffer, int size, out IntPtr read);
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool ReadProcessMemory(IntPtr process, IntPtr address, [Out] char[] buffer, int size, out IntPtr read);
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool WriteProcessMemory(IntPtr process, IntPtr address, ref NativeListViewItem buffer, int size, out IntPtr written);
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool WriteProcessMemory(IntPtr process, IntPtr address, ref NativePoint buffer, int size, out IntPtr written);
-    [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
+    [DllImport("shell32.dll", PreserveSig = false)]
+    private static extern void SHGetNameFromIDList(nint pidl, uint sigdn, [MarshalAs(UnmanagedType.LPWStr)] out string name);
+
+    [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellLink
+    {
+        void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder path, int length, nint data, uint flags);
+    }
+
+    [ComImport, Guid("85CB6900-4D95-11CF-960C-0080C7F4EE85"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
+    private interface IShellWindows
+    {
+        void Count(); void Item(); void NewEnum(); void Register(); void RegisterPending();
+        void Revoke(); void OnNavigate(); void OnActivated();
+        [return: MarshalAs(UnmanagedType.IDispatch)]
+        object FindWindowSW(ref object location, ref object root, int type, out int hwnd, int options);
+    }
+
+    [ComImport, Guid("6D5140C1-7436-11CE-8034-00AA006009FA"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IServiceProvider
+    {
+        void QueryService(ref Guid service, ref Guid iid, out IShellBrowser browser);
+    }
+
+    [ComImport, Guid("000214E2-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellBrowser
+    {
+        void GetWindow(); void ContextSensitiveHelp(); void InsertMenusSB(); void SetMenuSB(); void RemoveMenusSB();
+        void SetStatusTextSB(); void EnableModelessSB(); void TranslateAcceleratorSB(); void BrowseObject();
+        void GetViewStateStream(); void GetControlWindow(); void SendControlMsg();
+        void QueryActiveShellView([MarshalAs(UnmanagedType.IUnknown)] out object view);
+    }
+
+    [ComImport, Guid("CDE725B0-CCC9-4519-917E-325D72FAB4CE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IFolderView
+    {
+        void GetCurrentViewMode(); void SetCurrentViewMode(); void GetFolder();
+        void Item(int index, out nint pidl);
+        void ItemCount(uint flags, out int count);
+        void Items(); void GetSelectionMarkedItem(); void GetFocusedItem();
+        void GetItemPosition(nint pidl, out Point point);
+        void GetSpacing(out Point point);
+        void GetDefaultSpacing(); [PreserveSig] int GetAutoArrange(); void SelectItem();
+        void SelectAndPositionItems(uint count, ref nint pidl, ref Point point, uint flags);
+    }
 }

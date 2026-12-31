@@ -138,7 +138,7 @@ public partial class MainWindow : Window
         group = store.Get(profile.Key);
         Refresh();
         Status.Text = $"已切换至{Labels[OutputTab]}";
-        if (store.Ask && group.Slots.Any(s => s.Items != null))
+        if (store.Ask && group.Slots.Any(s => s.Items != null && !s.NeedsResave))
         {
             Status.Text += "，是否恢复布局？";
             tray?.Notify(Status.Text + " 点击查看并确认。");
@@ -156,7 +156,8 @@ public partial class MainWindow : Window
             Number = (i + 1).ToString("00"),
             s.Name,
             Editable = Live,
-            Info = s.Items == null ? (Live ? "保存当前桌面" : "尚未保存") : $"{s.Items.Count} 个图标"
+            Info = s.NeedsResave ? "旧存档 · 需重存" :
+                s.Items == null ? (Live ? "保存当前桌面" : "尚未保存") : $"{s.Items.Count} 个图标"
         }).ToList();
         Slots.SelectedIndex = group.Selected;
         Slots.ScrollIntoView(Slots.SelectedItem);
@@ -174,6 +175,8 @@ public partial class MainWindow : Window
         Selection.Text = Current.Name;
         Details.Text = Current.Saved is DateTime time ? $"保存于  {time:yyyy-MM-dd  HH:mm}" :
             Current.Items == null ? "尚未保存" : "导入自旧版，恢复前请核对屏幕配置";
+        if (Current.NeedsResave) Details.Text = "旧存档缺少完整标识，请摆好图标后重新保存";
+        RestoreLabel.Text = Current.NeedsResave ? "另存当前桌面" : "恢复布局";
         Empty.Visibility = Current.Items == null ? Visibility.Visible : Visibility.Collapsed;
         EmptyText.Text = Live ? "空白布局  ·  点击「保存当前布局」创建存档" :
             $"{Labels[selectedTab]}  ·  请先切换显示模式再保存";
@@ -216,7 +219,8 @@ public partial class MainWindow : Window
                 Height = size,
                 CornerRadius = new CornerRadius(3),
                 Background = new LinearGradientBrush(Colors.WhiteSmoke, color, 90),
-                ToolTip = item.Name
+                ToolTip = item.ParsingName == null ? $"旧存档 · 坐标 ({item.X}, {item.Y})" :
+                    item.Name + "\n" + item.ParsingName + (item.ShortcutTarget is string target ? "\n目标  " + target : "")
             };
             Canvas.SetLeft(marker, x + item.X * scale);
             Canvas.SetTop(marker, y + item.Y * scale);
